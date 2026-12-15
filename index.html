@@ -9,25 +9,27 @@
 <script defer src="./engine.js"></script>
 <script defer src="./reportes.js"></script>
 <script defer src="./app.js"></script>
+<script defer src="./admin.js"></script>
 </head>
 <body>
 <div class="layout">
   <aside class="sidebar">
     <a class="brand" href="#inicio"><span class="brand-icon" data-icon="box"></span><span>Almacén<small>Preparación de pedidos</small></span></a>
     <nav aria-label="Secciones">
-      <a class="active" href="#inicio"><span data-icon="grid"></span> Nuevo corte</a>
+      <a class="active" href="#inicio" aria-current="page"><span data-icon="grid"></span> Nuevo corte</a>
       <a href="#validacion"><span data-icon="check"></span> Validación</a>
       <a href="#picking"><span data-icon="clipboard"></span> Picking por línea</a>
+      <a id="admin-link" href="#administracion"><span data-icon="lock"></span> Administración</a>
     </nav>
     <div class="sidebar-note"><span data-icon="lock"></span><div><b>Procesamiento local</b><small>Los archivos se leen en este equipo.</small></div></div>
   </aside>
-  <main id="inicio">
-    <header class="hero">
-      <div><div class="breadcrumb">Operaciones <span>/</span> Almacén</div><h1>Cortes de picking</h1><p>Consolida las ventas del día y prepara la mercancía por línea antes del despacho.</p></div>
-      <button id="demo" class="button secondary"><span data-icon="flask"></span> Probar con datos de ejemplo</button>
-    </header>
-    <section class="panel" aria-labelledby="carga-titulo">
-      <div class="panel-head"><div class="heading-icon" data-icon="upload"></div><div><h2 id="carga-titulo">Reportes de origen</h2><p>Carga DINAMICA, ReporteGeneral y ReporteDeCombos.</p></div></div>
+  <main>
+    <section class="panel" id="inicio" aria-labelledby="carga-titulo">
+      <div class="panel-head">
+        <div class="heading-icon" data-icon="upload"></div>
+        <div><h2 id="carga-titulo">Reportes de origen</h2><p>Carga DINAMICA, ReporteGeneral y ReporteDeCombos.</p></div>
+        <button id="demo" class="button secondary"><span data-icon="flask"></span> Probar con datos de ejemplo</button>
+      </div>
       <div class="source-grid" id="sources"></div>
       <div class="settings">
         <label>Fecha del corte<input type="date" id="cut-date" required></label>
@@ -36,13 +38,43 @@
       </div>
       <p id="load-message" class="message" role="status" hidden></p>
     </section>
-    <section class="panel" id="validacion" aria-labelledby="validacion-titulo">
+    <section class="panel" id="validacion" aria-labelledby="validacion-titulo" hidden>
       <div class="panel-head"><div class="heading-icon" data-icon="check"></div><div><h2 id="validacion-titulo">Validación del corte</h2><p>Revisa los productos consolidados, las ventas de combos y las incidencias.</p></div></div>
       <div id="validation-body" class="empty"><span data-icon="table"></span><strong>El corte aparecerá aquí</strong><p>Carga los reportes y selecciona una fecha para comenzar.</p></div>
     </section>
-    <section class="panel" id="picking" aria-labelledby="picking-titulo">
+    <section class="panel" id="picking" aria-labelledby="picking-titulo" hidden>
       <div class="panel-head"><div class="heading-icon" data-icon="clipboard"></div><div><h2 id="picking-titulo">Picking por línea</h2><p>Asigna un encargado a cada línea e imprime las cantidades a separar.</p></div></div>
       <div id="picking-body" class="empty"><span data-icon="box"></span><strong>Sin líneas para asignar</strong><p>Procesa un corte para preparar las hojas de picking.</p></div>
+    </section>
+    <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
+      <div class="panel-head">
+        <div class="heading-icon" data-icon="upload"></div>
+        <div><h2 id="admin-title">Publicar en GitHub</h2><p>Comparte el resumen del corte y los encargados con los equipos que abran la herramienta en GitHub Pages.</p></div>
+      </div>
+      <form id="github-form" autocomplete="off">
+        <div class="github-fields">
+          <label>Repositorio
+            <input id="github-repo" placeholder="propietario/repositorio" autocapitalize="none" spellcheck="false" required>
+          </label>
+          <label>Rama
+            <input id="github-branch" value="main" autocapitalize="none" spellcheck="false" required>
+          </label>
+          <label>Carpeta del sitio
+            <input id="github-folder" placeholder="Vacío si está en la raíz" autocapitalize="none" spellcheck="false">
+          </label>
+          <label>Token de acceso
+            <input id="github-token" type="password" autocomplete="off" spellcheck="false" required>
+          </label>
+        </div>
+        <p class="table-note">Usa un token de alcance fino para este repositorio con permiso <b>Contents: Read and write</b>. La configuración se guarda en este navegador.</p>
+        <div class="github-actions">
+          <button class="button secondary" id="github-save" type="submit">Guardar y probar conexión</button>
+          <button class="button primary" id="github-publish" type="button" disabled>Publicar cambios</button>
+        </div>
+        <p id="github-message" class="message" role="status" hidden></p>
+        <p id="github-state" class="table-note"></p>
+        <p class="table-note">En un repositorio público, el resumen y los encargados quedan visibles para cualquiera.</p>
+      </form>
     </section>
   </main>
 </div>

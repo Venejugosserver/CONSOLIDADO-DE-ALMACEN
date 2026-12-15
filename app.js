@@ -25,6 +25,7 @@ const requeridos = ["fecha", "documento", "codigo", "descripcion", "cantidad", "
 const responsables = new Map();
 const numero = new Intl.NumberFormat("es-VE", { maximumSignificantDigits: 15 });
 let corte = null;
+let pickingPublicado = null;
 let tab = "resumen";
 let ejemplo = false;
 let pendientes = 0;
@@ -244,8 +245,7 @@ function invalidar() {
   corte = null;
   $("validation-body").className = "empty";
   $("validation-body").innerHTML = drawIcon("table") + "<strong>El corte requiere actualizarse</strong><p>Procesa los reportes con la configuración actual.</p>";
-  $("picking-body").className = "empty";
-  $("picking-body").innerHTML = drawIcon("box") + "<strong>Sin líneas para asignar</strong><p>Procesa el corte para actualizar las hojas de picking.</p>";
+  renderPicking();
   $("print-area").replaceChildren();
 }
 
@@ -340,9 +340,9 @@ function exportar(nombre, hojas) {
   XLSX.writeFile(wb, nombre + "-" + corte.fecha + ".xlsx");
 }
 
-function lineasDelCorte() {
+function lineasDelCorte(productos) {
   const grupos = new Map();
-  for (const item of corte.resumen) {
+  for (const item of productos) {
     const key = llave([item.linea]);
     const grupo = grupos.get(key) ?? { key, linea: item.linea, productos: [] };
     grupo.productos.push(item);
@@ -352,25 +352,33 @@ function lineasDelCorte() {
 }
 
 function renderPicking() {
-  const lineas = lineasDelCorte();
+  document.dispatchEvent(new Event("picking:actualizado"));
+  const publicado = !corte && pickingPublicado;
+  const activo = corte ?? pickingPublicado;
+  const lineas = lineasDelCorte(activo?.resumen ?? []);
+  const asignaciones = publicado ? new Map(publicado.encargados.map(([linea, nombre]) => [llave([linea]), nombre])) : responsables;
   const el = $("picking-body");
   if (!lineas.length) {
     el.className = "empty";
-    el.innerHTML = drawIcon("box") + "<strong>Sin productos para separar</strong><p>El corte no contiene cantidades válidas fuera de combos.</p>";
+    el.innerHTML = activo
+      ? drawIcon("box") + "<strong>Sin productos para separar</strong><p>El corte no contiene cantidades válidas fuera de combos.</p>"
+      : drawIcon("box") + "<strong>Sin líneas para asignar</strong><p>Procesa un corte para preparar las hojas de picking.</p>";
     return;
   }
   el.className = "";
   el.innerHTML = `
+    ${publicado ? `<p class="message published-picking">Corte publicado del <strong>${escapeHTML(activo.fecha)}</strong></p>
+      ${tabla(activo.resumen, agregado, Infinity)}` : ""}
     <div class="assign-grid">${lineas.map(({ key, linea, productos }, i) => `<label class="assignment">
       <strong>${escapeHTML(linea)}</strong><span>${productos.length} grupos de producto</span>
-      <input type="text" data-assign="${i}" aria-label="Encargado de ${escapeHTML(linea)}" placeholder="Nombre del encargado" value="${escapeHTML(responsables.get(key))}">
+      <input type="text" data-assign="${i}" aria-label="Encargado de ${escapeHTML(linea)}" placeholder="${publicado ? "Pendiente de asignar" : "Nombre del encargado"}" value="${escapeHTML(asignaciones.get(key))}" ${publicado ? "readonly" : ""}>
     </label>`).join("")}</div>
     <div class="picking-bar"><label>Encargado a imprimir<select id="print-filter" aria-label="Encargado a imprimir"></select></label><button id="print" class="button primary">${drawIcon("clipboard")} Imprimir picking</button></div>
     <p id="print-note" class="table-note" role="status"></p>`;
   const grupos = () => {
     const equipos = new Map();
     for (const linea of lineas) {
-      const nombre = limpio(responsables.get(linea.key));
+      const nombre = limpio(asignaciones.get(linea.key));
       if (!nombre) continue;
       const key = llave([nombre]);
       const equipo = equipos.get(key) ?? { nombre, lineas: [] };
@@ -383,14 +391,14 @@ function renderPicking() {
     const filtro = $("print-filter");
     const seleccion = filtro.value;
     const equipos = grupos();
-    const falta = lineas.filter(({ key }) => !limpio(responsables.get(key))).length;
-    const errores = corte.incidencias.some(item => item.tipo === "Error");
+    const falta = lineas.filter(({ key }) => !limpio(asignaciones.get(key))).length;
+    const errores = (corte?.incidencias ?? []).some(item => item.tipo === "Error");
     filtro.innerHTML = '<option value="">Todos los encargados</option>' + [...equipos].map(([key, { nombre }]) => `<option value="${escapeHTML(key)}">${escapeHTML(nombre)}</option>`).join("");
     if (equipos.has(seleccion)) filtro.value = seleccion;
     $("print").disabled = errores || falta > 0;
     $("print-note").textContent = errores ? "Corrige las incidencias marcadas como error." : falta ? "Líneas pendientes de asignar: " + falta + "." : "";
   }
-  el.querySelectorAll("[data-assign]").forEach(item => item.addEventListener("input", () => {
+  if (!publicado) el.querySelectorAll("[data-assign]").forEach(item => item.addEventListener("input", () => {
     responsables.set(lineas[Number(item.dataset.assign)].key, item.value.trim());
     actualizarFiltro();
   }));
@@ -399,7 +407,7 @@ function renderPicking() {
     const gruposPrint = [...grupos()].filter(([key]) => !filtro || key === filtro).map(([, equipo]) => equipo);
     const columnasPicking = [...columnas(["codigo", "descripcion", "unidad", "empaque", "cantidad"]), ["separado", "Separado"]];
     $("print-area").innerHTML = gruposPrint.map(({ nombre, lineas: lineasEquipo }) => `<section class="print-sheet">
-      <h1>Hoja de picking</h1><p>Fecha del corte <b>${escapeHTML(corte.fecha)}</b> · Encargado <b>${escapeHTML(nombre)}</b>${ejemplo ? " · Ejemplo" : ""}</p>
+      <h1>Hoja de picking</h1><p>Fecha del corte <b>${escapeHTML(activo.fecha)}</b> · Encargado <b>${escapeHTML(nombre)}</b>${ejemplo ? " · Ejemplo" : ""}</p>
       ${lineasEquipo.map(({ linea, productos }) => "<h2>" + escapeHTML(linea) + "</h2>" + tabla(productos, columnasPicking, Infinity)).join("")}
       <p class="signature">Revisado por __________________________</p></section>`).join("");
   }
@@ -450,10 +458,25 @@ $("cut-date").addEventListener("change", invalidar);
 $("decimal").addEventListener("change", invalidar);
 $("run").addEventListener("click", ejecutar);
 $("demo").addEventListener("click", cargarEjemplo);
-document.querySelectorAll(".sidebar nav a").forEach(item => item.addEventListener("click", () => {
-  document.querySelector(".sidebar nav .active").classList.remove("active");
-  item.classList.add("active");
-}));
+const enlacesSecciones = [...document.querySelectorAll(".sidebar nav a")];
+
+function navegarSeccion() {
+  const vista = enlacesSecciones.find(enlace => enlace.hash === location.hash)?.hash ?? "#inicio";
+  for (const enlace of enlacesSecciones) {
+    const activa = enlace.hash === vista;
+    $(enlace.hash.slice(1)).hidden = !activa;
+    enlace.classList.toggle("active", activa);
+    if (activa) enlace.setAttribute("aria-current", "page");
+    else enlace.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
+}
+
+if (location.hash && location.hash !== "#inicio") {
+  history.replaceState(history.state, "", location.pathname + location.search);
+}
+window.addEventListener("hashchange", navegarSeccion);
+navegarSeccion();
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 renderFuentes();
