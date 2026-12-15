@@ -52,16 +52,16 @@
   function estadoPublicacion() {
     const formulario = leerFormulario();
     const cambiado = configuracion && camposGitHub.some(campo => formulario[campo] !== configuracion[campo]);
-    const mensaje = !configuracion ? "Guarda y prueba la conexión para habilitar la publicación."
-      : cambiado ? "Guarda y prueba los cambios de configuración antes de publicar."
-      : !corte || ejemplo ? "Procesa un corte con tus reportes para publicar."
-      : corte.incidencias.some(item => item.tipo === "Error") ? "Corrige los errores del corte antes de publicar."
-      : !corte.resumen.length ? "El corte debe tener productos para publicar."
+    const mensaje = !configuracion || cambiado
+      ? "Completa los datos y pulsa Guardar y probar conexión antes de publicar."
+      : !corte || ejemplo ? "En Nuevo corte, carga tus tres reportes y pulsa Procesar corte antes de publicar."
+      : corte.incidencias.some(item => item.tipo === "Error") ? "Abre Validación e Incidencias para revisar los errores del corte antes de publicar."
+      : !corte.resumen.length ? "El corte no tiene productos para picking. Revisa la fecha y los reportes en Nuevo corte."
       : "";
     guardar.disabled = ocupado;
-    publicar.disabled = ocupado || Boolean(mensaje);
+    publicar.disabled = ocupado;
     $("github-state").textContent = mensaje;
-    return !mensaje;
+    return mensaje;
   }
 
   function solicitarGitHub(datos, ruta = "", opciones = {}) {
@@ -192,7 +192,10 @@
     completarFormulario(configuracion);
     avisar("Configuración guardada en este navegador.");
   }
-  form.addEventListener("input", estadoPublicacion);
+  form.addEventListener("input", () => {
+    avisar("");
+    estadoPublicacion();
+  });
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (ocupado) return;
@@ -211,14 +214,22 @@
     });
   });
   publicar.addEventListener("click", () => {
-    if (ocupado || !estadoPublicacion()) return;
+    if (ocupado) return;
+    const pendiente = estadoPublicacion();
+    if (pendiente) {
+      avisar(pendiente, true);
+      return;
+    }
     const picking = capturarPicking();
     ejecutarAccion("Publicando el corte en GitHub…", async () => {
       await subirPicking(configuracion, picking);
       avisar("Corte publicado en GitHub. Aparecerá en los demás equipos al abrir la página después del despliegue de GitHub Pages.");
     });
   });
-  document.addEventListener("picking:actualizado", estadoPublicacion);
+  document.addEventListener("picking:actualizado", () => {
+    if (!ocupado) avisar("");
+    estadoPublicacion();
+  });
   estadoPublicacion();
   cargarPickingPublicado();
 }

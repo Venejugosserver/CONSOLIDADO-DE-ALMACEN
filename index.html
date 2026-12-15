@@ -9,7 +9,7 @@
 <script defer src="./engine.js"></script>
 <script defer src="./reportes.js"></script>
 <script defer src="./app.js"></script>
-<script defer src="./admin.js"></script>
+<script defer src="./admin.js?v=2"></script>
 </head>
 <body>
 <div class="layout">
@@ -69,7 +69,7 @@
         <p class="table-note">Usa un token de alcance fino para este repositorio con permiso <b>Contents: Read and write</b>. La configuración se guarda en este navegador.</p>
         <div class="github-actions">
           <button class="button secondary" id="github-save" type="submit">Guardar y probar conexión</button>
-          <button class="button primary" id="github-publish" type="button" disabled>Publicar cambios</button>
+          <button class="button primary" id="github-publish" type="button" aria-describedby="github-state">Publicar cambios</button>
         </div>
         <p id="github-message" class="message" role="status" hidden></p>
         <p id="github-state" class="table-note"></p>
