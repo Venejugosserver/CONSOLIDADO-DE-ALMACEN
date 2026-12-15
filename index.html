@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#132d27">
+<title>Cortes de picking · Almacén</title>
+<link rel="stylesheet" href="./styles.css">
+<script defer src="./vendor/xlsx.full.min.js"></script>
+<script defer src="./engine.js"></script>
+<script defer src="./reportes.js"></script>
+<script defer src="./app.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="#inicio"><span class="brand-icon" data-icon="box"></span><span>Almacén<small>Preparación de pedidos</small></span></a>
+    <nav aria-label="Secciones">
+      <a class="active" href="#inicio"><span data-icon="grid"></span> Nuevo corte</a>
+      <a href="#validacion"><span data-icon="check"></span> Validación</a>
+      <a href="#picking"><span data-icon="clipboard"></span> Picking por línea</a>
+    </nav>
+    <div class="sidebar-note"><span data-icon="lock"></span><div><b>Procesamiento local</b><small>Los archivos se leen en este equipo.</small></div></div>
+  </aside>
+  <main id="inicio">
+    <header class="hero">
+      <div><div class="breadcrumb">Operaciones <span>/</span> Almacén</div><h1>Cortes de picking</h1><p>Consolida las ventas del día y prepara la mercancía por línea antes del despacho.</p></div>
+      <button id="demo" class="button secondary"><span data-icon="flask"></span> Probar con datos de ejemplo</button>
+    </header>
+    <section class="panel" aria-labelledby="carga-titulo">
+      <div class="panel-head"><div class="heading-icon" data-icon="upload"></div><div><h2 id="carga-titulo">Reportes de origen</h2><p>Carga DINAMICA, ReporteGeneral y ReporteDeCombos.</p></div></div>
+      <div class="source-grid" id="sources"></div>
+      <div class="settings">
+        <label>Fecha del corte<input type="date" id="cut-date" required></label>
+        <label>Decimales en cantidades de texto<select id="decimal"><option value=",">Coma (1.234,50)</option><option value=".">Punto (1,234.50)</option></select></label>
+        <button id="run" class="button primary"><span data-icon="check"></span> Procesar corte</button>
+      </div>
+      <p id="load-message" class="message" role="status" hidden></p>
+    </section>
+    <section class="panel" id="validacion" aria-labelledby="validacion-titulo">
+      <div class="panel-head"><div class="heading-icon" data-icon="check"></div><div><h2 id="validacion-titulo">Validación del corte</h2><p>Revisa los productos consolidados, las ventas de combos y las incidencias.</p></div></div>
+      <div id="validation-body" class="empty"><span data-icon="table"></span><strong>El corte aparecerá aquí</strong><p>Carga los reportes y selecciona una fecha para comenzar.</p></div>
+    </section>
+    <section class="panel" id="picking" aria-labelledby="picking-titulo">
+      <div class="panel-head"><div class="heading-icon" data-icon="clipboard"></div><div><h2 id="picking-titulo">Picking por línea</h2><p>Asigna un encargado a cada línea e imprime las cantidades a separar.</p></div></div>
+      <div id="picking-body" class="empty"><span data-icon="box"></span><strong>Sin líneas para asignar</strong><p>Procesa un corte para preparar las hojas de picking.</p></div>
+    </section>
+  </main>
+</div>
+<div id="print-area"></div>
+<dialog id="mapping"><form method="dialog"><div class="dialog-head"><div><h2 id="map-title">Configurar columnas</h2><p>Relaciona los encabezados del archivo con los campos del corte.</p></div><button class="icon-button" value="cancel" aria-label="Cerrar">×</button></div></form><div id="map-content"></div></dialog>
+</body>
+</html>

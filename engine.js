@@ -1,0 +1,126 @@
+"use strict";
+const campos = {
+  fecha: ["Fecha", "Fecha documento", "Fecha emisión", "Fecha factura", "FecEmis"],
+  documento: ["N.º de documento", "Número de documento", "Nro documento", "Documento", "Factura", "Nota de entrega", "NroDoc", "NumDoc"],
+  rif: ["RIF", "RIF cliente", "Identificación fiscal"],
+  cliente: ["Cliente", "Nombre cliente", "Razón social", "DesCliente"],
+  codigo: ["Código del producto", "Código producto", "Código", "SKU", "CodProd", "CodArt"],
+  descripcion: ["Descripción del producto", "Descripción", "Producto", "DesProd", "DesArt"],
+  cantidad: ["Cantidad", "Cant", "Cantidad facturada"],
+  unidad: ["Tipo de unidad", "Unidad", "Unidad de medida", "UM"],
+  empaque: ["Tipo de empaque", "Empaque", "Presentación"],
+  negocio: ["Unidad de negocio", "Negocio", "División"],
+  linea: ["Línea", "Línea de producto", "Familia"],
+  sublinea: ["Sublínea", "Subfamilia", "Sub línea"]
+};
+
+const limpio = value => String(value ?? "").trim();
+const canon = value => limpio(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ");
+const encabezado = value => canon(value).replace(/[^a-z0-9]/g, "");
+const iguales = (a, b) => limpio(a).toUpperCase() === limpio(b).toUpperCase();
+const llave = values => JSON.stringify(values.map(value => limpio(value).toUpperCase()));
+
+function fechaISO(value, libros = globalThis.XLSX, fecha1904 = false) {
+  let partes;
+  if (typeof value === "number") {
+    const excel = libros?.SSF.parse_date_code(value, { date1904: fecha1904 });
+    if (excel) partes = [excel.y, excel.m, excel.d];
+  } else {
+    const raw = limpio(value);
+    const iso = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T].*)?$/);
+    const local = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?:\s.*)?$/);
+    if (iso) partes = iso.slice(1).map(Number);
+    else if (local) partes = [Number(local[3]), Number(local[2]), Number(local[1])];
+  }
+  if (!partes) return "";
+  const [anio, mes, dia] = partes;
+  if (anio < 1900 || anio > 9999 || mes < 1 || mes > 12 || dia < 1 || dia > 31) return "";
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia));
+  return fecha.getUTCDate() === dia ? fecha.toISOString().slice(0, 10) : "";
+}
+
+function cantidadNumerica(value, decimal) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const raw = limpio(value);
+  const formato = decimal === ","
+    ? /^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?$/
+    : /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+  if (!formato.test(raw)) return null;
+  const normal = decimal === "," ? raw.replaceAll(".", "").replace(",", ".") : raw.replaceAll(",", "");
+  const numero = Number(normal);
+  return Number.isFinite(numero) ? numero : null;
+}
+
+function sugerir(headers, key) {
+  const opciones = campos[key].map(encabezado);
+  const coincidencias = headers.flatMap((nombre, i) => opciones.includes(encabezado(nombre)) ? [i] : []);
+  return coincidencias.length === 1 ? String(coincidencias[0]) : "";
+}
+
+function valor(fila, indice, mostrar = false) {
+  if (indice === "" || indice === undefined) return "";
+  const celda = fila.celdas[Number(indice)];
+  return (mostrar ? celda?.w ?? celda?.v : celda?.v) ?? "";
+}
+
+function procesarCorte({ fuentes, catalogo, fecha, decimal }, libros = globalThis.XLSX) {
+  const { filas: combos, incidencias } = leerCombos(catalogo, fecha, libros);
+  const validas = [];
+  const marcadas = [];
+  const revisadas = [];
+  const duplicados = new Map();
+  for (const fuente of fuentes) {
+    for (const fila of fuente.filas) {
+      const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
+      const registro = Object.fromEntries(Object.keys(campos).map(key => [key, limpio(valor(fila, fuente.mapeo[key], true))]));
+      Object.assign(registro, { fecha: dia, origen: fuente.nombre, fila: fila.numero });
+      const incidencia = (tipo, motivo) => incidencias.push({ ...registro, tipo, motivo });
+      if (!dia) {
+        incidencia("Error", "Fecha inválida. Revisa el formato o la fila de encabezados.");
+        continue;
+      }
+      if (dia !== fecha) continue;
+      revisadas.push(registro);
+      const cantidad = cantidadNumerica(valor(fila, fuente.mapeo.cantidad), decimal);
+      if (cantidad === null || ["documento", "codigo", "descripcion", "unidad"].some(key => !registro[key])) {
+        incidencia("Error", "Falta documento, código, descripción o unidad, o la cantidad es inválida.");
+        continue;
+      }
+      registro.cantidad = cantidad;
+      if (fuente.perfil) registro.equivalencias = datosEquivalentes(fuente, fila, dia, cantidad, decimal, libros);
+      const marca = limpio(valor(fila, fuente.combo, true));
+      const marcada = fuente.perfil === "mobilvendor" && /^COMBO_/i.test(limpio(registro.equivalencias.desactivar));
+      if (marcada || (fuente.valoresCombo ?? []).some(value => iguales(value, marca))) {
+        marcadas.push(registro);
+        continue;
+      }
+      if (cantidad > 0 && !registro.linea) incidencia("Aviso", "Producto sin línea. Se agrupa en Sin línea para asignación.");
+      if (cantidad < 0) incidencia("Aviso", "Devolución conservada en el detalle y omitida del picking.");
+      if (cantidad === 0) incidencia("Aviso", "Cantidad cero omitida de las hojas de picking.");
+      const firma = llave([registro.documento, registro.rif, registro.codigo, registro.cantidad, registro.unidad, registro.empaque]);
+      const previas = duplicados.get(firma) ?? new Set();
+      if (previas.size && !previas.has(fuente.nombre)) incidencia("Aviso", "Posible duplicado entre sistemas. Se conserva para revisión.");
+      previas.add(fuente.nombre);
+      duplicados.set(firma, previas);
+      validas.push(registro);
+    }
+  }
+  const grupos = new Map();
+  for (const registro of validas) {
+    if (registro.cantidad <= 0) continue;
+    const { codigo, descripcion, unidad, empaque, negocio, sublinea, cantidad } = registro;
+    const linea = registro.linea || "Sin línea";
+    const clave = llave([codigo, unidad, empaque, negocio, linea, sublinea]);
+    const grupo = grupos.get(clave) ?? { codigo, descripcion, unidad, empaque, negocio, linea, sublinea, cantidad: 0, registros: 0 };
+    if (grupo.descripcion !== descripcion && canon(grupo.descripcion) !== canon(descripcion)) {
+      incidencias.push({ ...registro, tipo: "Aviso", motivo: "El mismo producto tiene distintas descripciones en este grupo." });
+    }
+    grupo.cantidad = Number((grupo.cantidad + cantidad).toPrecision(15));
+    grupo.registros++;
+    grupos.set(clave, grupo);
+  }
+  const resumen = [...grupos.values()].sort((a, b) => a.linea.localeCompare(b.linea, "es") || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
+  return { validas, combos, marcadas, incidencias, resumen, revisadas, fecha };
+}
+
+if (typeof module !== "undefined") module.exports = { campos, fechaISO, cantidadNumerica, sugerir, procesarCorte };
