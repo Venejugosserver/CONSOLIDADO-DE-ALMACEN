@@ -118,21 +118,33 @@ function datosEquivalentes(fuente, fila, fecha, cantidad, decimal, libros) {
   };
 }
 
-function leerCombos(fuente, fecha, decimal, libros) {
+function leerCombos(fuente, fecha, decimal, libros, combosMediodia) {
   const filas = [];
   const incidencias = [];
   const indiceCantidad = indiceColumna(fuente.headers, "Cantidad");
+  // El reporte repite el encabezado Cantidad para las unidades del artículo.
+  const indiceArticulo = fuente.headers.findIndex((nombre, i) =>
+    canon(nombre) === "cantidad de articulo" ||
+    canon(nombre) === "cantidad_1" || (canon(nombre) === "cantidad" && i > Number(indiceCantidad)));
   let totalCombos = indiceCantidad === "" ? null : 0;
+  let excluidos = 0;
   for (const fila of fuente.filas) {
     const cantidad = valor(fila, indiceCantidad);
+    const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
+    const documento = limpio(valor(fila, fuente.mapeo.documento, true));
+    const codigo = limpio(valor(fila, fuente.mapeo.codigo, true));
+    const combo = limpio(valor(fila, fuente.mapeo.combo, true));
+    const cantidadArticulo = valor(fila, indiceArticulo < 0 ? "" : String(indiceArticulo));
+    const claveCorte = llave([documento, combo, codigo,
+      cantidadNumerica(cantidad, decimal) ?? cantidad, cantidadNumerica(cantidadArticulo, decimal) ?? cantidadArticulo]);
+    if (dia === fecha && yaProcesada(combosMediodia, claveCorte)) {
+      excluidos++;
+      continue;
+    }
     if (totalCombos !== null && limpio(cantidad)) {
       const unidades = cantidadNumerica(cantidad, decimal);
       totalCombos = unidades === null ? null : totalCombos + unidades;
     }
-    const documento = limpio(valor(fila, fuente.mapeo.documento, true));
-    const codigo = limpio(valor(fila, fuente.mapeo.codigo, true));
-    const combo = limpio(valor(fila, fuente.mapeo.combo, true));
-    const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
     if (!dia) {
       incidencias.push({ tipo: "Aviso", origen: "ReporteDeCombos", fila: fila.numero, documento, codigo, motivo: "Fecha de creación inválida en ReporteDeCombos." });
       continue;
@@ -144,9 +156,9 @@ function leerCombos(fuente, fecha, decimal, libros) {
       const id = /^(?:factura|datos|c[oó]digo|identificaci[oó]n|combo$|art[ií]culo$)/iu.test(header);
       return [["col" + i, id && celda?.t === "n" ? celda.w ?? celda.v : celda?.v]];
     }));
-    filas.push({ ...datos, fecha: dia, documento, codigo, combo, fila: fila.numero });
+    filas.push({ ...datos, fecha: dia, documento, codigo, combo, fila: fila.numero, claveCorte });
   }
-  return { filas, incidencias, totalCombos };
+  return { filas, incidencias, totalCombos, excluidos };
 }
 
 if (typeof module !== "undefined") module.exports = { rutaSinDia, semanaISO };

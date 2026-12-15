@@ -63,8 +63,28 @@ function valor(fila, indice, mostrar = false) {
   return (mostrar ? celda?.w ?? celda?.v : celda?.v) ?? "";
 }
 
-function procesarCorte({ fuentes, catalogo, fecha, decimal }, libros = globalThis.XLSX) {
-  const { filas: combos, incidencias, totalCombos } = leerCombos(catalogo, fecha, decimal, libros);
+const claveVenta = fila => llave([fila.origen, fila.documento, fila.codigo, fila.unidad, fila.empaque, fila.cantidad]);
+
+function contarRepeticiones(claves) {
+  const conteo = new Map();
+  for (const clave of claves) conteo.set(clave, (conteo.get(clave) ?? 0) + 1);
+  return [...conteo];
+}
+
+function yaProcesada(conteo, clave) {
+  const restantes = conteo.get(clave) ?? 0;
+  if (!restantes) return false;
+  if (restantes === 1) conteo.delete(clave);
+  else conteo.set(clave, restantes - 1);
+  return true;
+}
+
+function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia }, libros = globalThis.XLSX) {
+  const ventasMediodia = new Map(mediodia?.ventas);
+  const combosMediodia = new Map(mediodia?.combos);
+  const { filas: combos, incidencias, totalCombos, excluidos: combosExcluidos } =
+    leerCombos(catalogo, fecha, decimal, libros, combosMediodia);
+  let ventasExcluidas = 0;
   const validas = [];
   const marcadas = [];
   const revisadas = [];
@@ -87,6 +107,10 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal }, libros = globalThi
         continue;
       }
       registro.cantidad = cantidad;
+      if (yaProcesada(ventasMediodia, claveVenta(registro))) {
+        ventasExcluidas++;
+        continue;
+      }
       if (fuente.perfil) registro.equivalencias = datosEquivalentes(fuente, fila, dia, cantidad, decimal, libros);
       const marca = limpio(valor(fila, fuente.combo, true));
       const marcada = fuente.perfil === "mobilvendor" && /^COMBO_/i.test(limpio(registro.equivalencias.desactivar));
@@ -120,7 +144,7 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal }, libros = globalThi
     grupos.set(clave, grupo);
   }
   const resumen = [...grupos.values()].sort((a, b) => a.linea.localeCompare(b.linea, "es") || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
-  return { validas, combos, totalCombos, marcadas, incidencias, resumen, revisadas, fecha };
+  return { validas, combos, totalCombos, marcadas, incidencias, resumen, revisadas, fecha, ventasExcluidas, combosExcluidos };
 }
 
 if (typeof module !== "undefined") module.exports = { campos, fechaISO, cantidadNumerica, sugerir, procesarCorte };

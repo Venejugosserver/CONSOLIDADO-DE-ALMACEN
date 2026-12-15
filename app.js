@@ -29,6 +29,40 @@ let pickingPublicado = null;
 let tab = "resumen";
 let ejemplo = false;
 let pendientes = 0;
+const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día" };
+const tipoSeleccionado = () => document.querySelector('input[name="cut-type"]:checked')?.value;
+const claveMediodia = fecha => "almacen.mediodia.v1:" + fecha;
+
+function leerMediodia(fecha) {
+  try {
+    const datos = JSON.parse(localStorage.getItem(claveMediodia(fecha)));
+    const esConteo = conteo => Array.isArray(conteo) && conteo.every(item =>
+      Array.isArray(item) && item.length === 2 && typeof item[0] === "string" &&
+      Number.isSafeInteger(item[1]) && item[1] > 0);
+    return datos && esConteo(datos.ventas) && esConteo(datos.combos) ? datos : null;
+  } catch {
+    return null;
+  }
+}
+
+function mostrarReferencia(fecha = $("cut-date").value) {
+  const nota = $("cut-reference");
+  const tipo = tipoSeleccionado();
+  nota.hidden = !fecha || !tipo || ejemplo;
+  if (nota.hidden) return;
+  const mediodia = leerMediodia(fecha);
+  nota.textContent = mediodia
+    ? tipo === "cierre" ? "Mediodía registrado para esta fecha. El cierre excluirá las líneas ya procesadas."
+      : "Ya hay un corte de mediodía para esta fecha. Al publicar, se actualizará la referencia del cierre."
+    : tipo === "cierre" ? "Primero publica el corte de mediodía de esta fecha en este navegador."
+      : "El corte de mediodía quedará guardado en este navegador para preparar el cierre.";
+}
+
+function cambiarCorte() {
+  invalidar();
+  mensaje();
+  mostrarReferencia();
+}
 
 function mensaje(texto = "", error = false) {
   const el = $("load-message");
@@ -124,7 +158,10 @@ function limpiarEjemplo() {
     fuentes[i] = { nombre, nota, catalogo };
   }
   responsables.clear();
+  $("cut-midday").checked = false;
+  $("cut-close").checked = false;
   ejemplo = false;
+  mostrarReferencia();
 }
 
 async function cargarArchivo(index, archivo) {
@@ -251,6 +288,11 @@ function invalidar() {
 
 function ejecutar() {
   const fecha = $("cut-date").value;
+  const tipo = tipoSeleccionado();
+  if (!tipo) {
+    $("cut-midday").focus();
+    return mensaje("Selecciona Mediodía o Cierre del día antes de publicar.", true);
+  }
   if (!fechaISO(fecha)) return mensaje("Selecciona la fecha del corte.", true);
   const sinCargar = fuentes.find(fuente => !fuente.libro);
   if (sinCargar) return mensaje("Carga el archivo de " + sinCargar.nombre + ".", true);
@@ -258,9 +300,28 @@ function ejecutar() {
     const problema = validarMapeo(fuente);
     if (problema) return mensaje(fuente.nombre + ". " + problema, true);
   }
+  const mediodia = tipo === "cierre" ? leerMediodia(fecha) : null;
+  if (tipo === "cierre" && (ejemplo || !mediodia)) {
+    return mensaje("Para publicar el cierre, primero publica el corte de mediodía de esta fecha con tus reportes en este navegador.", true);
+  }
   try {
-    corte = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha, decimal: $("decimal").value });
-    mensaje(ejemplo ? "Corte generado con datos de ejemplo." : "Corte generado para " + fecha + ".");
+    const resultado = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha, decimal: $("decimal").value, mediodia });
+    const tieneErrores = resultado.incidencias.some(item => item.tipo === "Error");
+    if (tipo === "mediodia" && !ejemplo && !tieneErrores) {
+      const referencia = {
+        ventas: contarRepeticiones(resultado.revisadas.map(claveVenta)),
+        combos: contarRepeticiones(resultado.combos.map(item => item.claveCorte))
+      };
+      try {
+        localStorage.setItem(claveMediodia(fecha), JSON.stringify(referencia));
+      } catch {
+        return mensaje("El navegador no pudo guardar la referencia de mediodía. Habilita el almacenamiento y vuelve a publicar.", true);
+      }
+    }
+    corte = { ...resultado, tipo };
+    mostrarReferencia(fecha);
+    mensaje(ejemplo ? "Corte de mediodía generado con datos de ejemplo."
+      : "Corte de " + nombresCorte[tipo].toLocaleLowerCase("es") + " generado para " + fecha + ".");
     tab = "resumen";
     renderCorte();
     renderPicking();
@@ -287,7 +348,7 @@ function tabla(filas, cols, limite = 100) {
     (filas.length > limite ? `<p class="table-note">Se muestran ${numero.format(limite)} de ${numero.format(filas.length)} filas. El Excel contiene todas.</p>` : "");
 }
 
-function indicadoresCorte({ validas, revisadas, totalCombos }) {
+function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
   const productos = new Set(validas.map(item => llave([item.codigo])));
   const negocios = new Set(validas.map(item => canon(item.negocio)).filter(Boolean));
   const claveDocumento = item => llave([item.origen, item.documento]);
@@ -299,6 +360,7 @@ function indicadoresCorte({ validas, revisadas, totalCombos }) {
     [negocios.size, "Unidades de negocio", "Unidades de negocio identificadas en el detalle del corte."],
     [totalCombos, "Total de combos del archivo", totalCombos === null
       ? "No se pudo leer la columna Cantidad de ReporteDeCombos."
+      : tipo === "cierre" ? "Suma de Cantidad del archivo después de excluir los registros de mediodía."
       : "Suma de la columna Cantidad del archivo ReporteDeCombos completo."],
     [facturasExcluidas.size, "Facturas excluidas", "Documentos del día sin registros en el detalle del corte."]
   ];
@@ -324,6 +386,8 @@ function renderCorte() {
   const el = $("validation-body");
   el.className = "";
   el.innerHTML = `
+    <p class="turno-resumen"><strong>${nombresCorte[corte.tipo]}</strong> · ${escapeHTML(corte.fecha)}</p>
+    ${corte.tipo === "cierre" ? `<p class="notice">Excluidas del mediodía: ${numero.format(corte.ventasExcluidas)} líneas de venta y ${numero.format(corte.combosExcluidos)} filas de combos.</p>` : ""}
     <div class="stats">${stats.map(([total, label, descripcion]) => `<div class="stat" title="${descripcion}"><b>${total === null ? "—" : numero.format(total)}</b><span>${label}</span></div>`).join("")}</div>
     ${errores ? '<div class="notice error">Corrige los errores del corte antes de descargar o imprimir.</div>' : ""}
     ${!corte.revisadas.length ? '<div class="notice">No se encontraron ventas en la fecha seleccionada.</div>' : ""}
@@ -355,7 +419,7 @@ function exportar(nombre, hojas) {
     ws["!autofilter"] = { ref: ws["!ref"] };
     XLSX.utils.book_append_sheet(wb, ws, titulo);
   }
-  XLSX.writeFile(wb, nombre + "-" + corte.fecha + ".xlsx");
+  XLSX.writeFile(wb, nombre + "-" + corte.fecha + "-" + corte.tipo + ".xlsx");
 }
 
 function lineasDelCorte(productos) {
@@ -424,7 +488,7 @@ function renderPicking() {
     const gruposPrint = [...grupos()].filter(([key]) => !filtro || key === filtro).map(([, equipo]) => equipo);
     const columnasPicking = [...columnas(["codigo", "descripcion", "unidad", "empaque", "cantidad"]), ["separado", "Separado"]];
     $("print-area").innerHTML = gruposPrint.map(({ nombre, lineas: lineasEquipo }) => `<section class="print-sheet">
-      <h1>Hoja de picking</h1><p>Fecha del corte <b>${escapeHTML(activo.fecha)}</b> · Encargado <b>${escapeHTML(nombre)}</b>${ejemplo ? " · Ejemplo" : ""}</p>
+      <h1>Hoja de picking</h1><p>Fecha del corte <b>${escapeHTML(activo.fecha)}</b>${activo.tipo ? " · " + nombresCorte[activo.tipo] : ""} · Encargado <b>${escapeHTML(nombre)}</b>${ejemplo ? " · Ejemplo" : ""}</p>
       ${lineasEquipo.map(({ linea, productos }) => "<h2>" + escapeHTML(linea) + "</h2>" + tabla(productos, columnasPicking, Infinity)).join("")}
       <p class="signature">Revisado por __________________________</p></section>`).join("");
   }
@@ -465,13 +529,17 @@ function cargarEjemplo() {
     if (i !== 2) Object.assign(fuentes[i], { combo: "12", codigoCombo: "13", valoresCombo: ["COMBO"] });
   });
   ejemplo = true;
+  $("cut-midday").checked = true;
   $("cut-date").value = fecha;
   $("decimal").value = ",";
   renderFuentes();
   ejecutar();
 }
 
-$("cut-date").addEventListener("change", invalidar);
+$("cut-date").addEventListener("change", cambiarCorte);
+for (const control of document.querySelectorAll('input[name="cut-type"]')) {
+  control.addEventListener("change", cambiarCorte);
+}
 $("decimal").addEventListener("change", invalidar);
 $("run").addEventListener("click", () => {
   if (ejecutar()) location.hash = "#validacion";
@@ -496,6 +564,8 @@ if (location.hash && location.hash !== "#inicio") {
 }
 window.addEventListener("hashchange", navegarSeccion);
 navegarSeccion();
+$("cut-midday").checked = false;
+$("cut-close").checked = false;
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 renderFuentes();
