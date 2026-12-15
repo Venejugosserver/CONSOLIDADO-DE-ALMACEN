@@ -64,7 +64,7 @@ function valor(fila, indice, mostrar = false) {
 }
 
 function procesarCorte({ fuentes, catalogo, fecha, decimal }, libros = globalThis.XLSX) {
-  const { filas: combos, incidencias } = leerCombos(catalogo, fecha, libros);
+  const { filas: combos, incidencias, totalCombos } = leerCombos(catalogo, fecha, decimal, libros);
   const validas = [];
   const marcadas = [];
   const revisadas = [];
@@ -120,7 +120,7 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal }, libros = globalThi
     grupos.set(clave, grupo);
   }
   const resumen = [...grupos.values()].sort((a, b) => a.linea.localeCompare(b.linea, "es") || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
-  return { validas, combos, marcadas, incidencias, resumen, revisadas, fecha };
+  return { validas, combos, totalCombos, marcadas, incidencias, resumen, revisadas, fecha };
 }
 
 if (typeof module !== "undefined") module.exports = { campos, fechaISO, cantidadNumerica, sugerir, procesarCorte };

@@ -118,10 +118,17 @@ function datosEquivalentes(fuente, fila, fecha, cantidad, decimal, libros) {
   };
 }
 
-function leerCombos(fuente, fecha, libros) {
+function leerCombos(fuente, fecha, decimal, libros) {
   const filas = [];
   const incidencias = [];
+  const indiceCantidad = indiceColumna(fuente.headers, "Cantidad");
+  let totalCombos = indiceCantidad === "" ? null : 0;
   for (const fila of fuente.filas) {
+    const cantidad = valor(fila, indiceCantidad);
+    if (totalCombos !== null && limpio(cantidad)) {
+      const unidades = cantidadNumerica(cantidad, decimal);
+      totalCombos = unidades === null ? null : totalCombos + unidades;
+    }
     const documento = limpio(valor(fila, fuente.mapeo.documento, true));
     const codigo = limpio(valor(fila, fuente.mapeo.codigo, true));
     const combo = limpio(valor(fila, fuente.mapeo.combo, true));
@@ -139,7 +146,7 @@ function leerCombos(fuente, fecha, libros) {
     }));
     filas.push({ ...datos, fecha: dia, documento, codigo, combo, fila: fila.numero });
   }
-  return { filas, incidencias };
+  return { filas, incidencias, totalCombos };
 }
 
 if (typeof module !== "undefined") module.exports = { rutaSinDia, semanaISO };

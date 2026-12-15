@@ -287,6 +287,23 @@ function tabla(filas, cols, limite = 100) {
     (filas.length > limite ? `<p class="table-note">Se muestran ${numero.format(limite)} de ${numero.format(filas.length)} filas. El Excel contiene todas.</p>` : "");
 }
 
+function indicadoresCorte({ validas, revisadas, totalCombos }) {
+  const productos = new Set(validas.map(item => llave([item.codigo])));
+  const negocios = new Set(validas.map(item => canon(item.negocio)).filter(Boolean));
+  const claveDocumento = item => llave([item.origen, item.documento]);
+  const documentosIncluidos = new Set(validas.map(claveDocumento));
+  const facturasExcluidas = new Set(revisadas.filter(item => item.documento).map(claveDocumento));
+  for (const documento of documentosIncluidos) facturasExcluidas.delete(documento);
+  return [
+    [productos.size, "Productos únicos", "Códigos distintos del detalle del corte."],
+    [negocios.size, "Unidades de negocio", "Unidades de negocio identificadas en el detalle del corte."],
+    [totalCombos, "Total de combos del archivo", totalCombos === null
+      ? "No se pudo leer la columna Cantidad de ReporteDeCombos."
+      : "Suma de la columna Cantidad del archivo ReporteDeCombos completo."],
+    [facturasExcluidas.size, "Facturas excluidas", "Documentos del día sin registros en el detalle del corte."]
+  ];
+}
+
 function renderCorte() {
   const vistas = {
     resumen: ["Por producto", corte.resumen, agregado],
@@ -303,11 +320,11 @@ function renderCorte() {
     return { ...basico, ...item.equivalencias, origen: item.origen, fila: item.fila };
   });
   const errores = corte.incidencias.filter(item => item.tipo === "Error").length;
-  const stats = [[corte.revisadas.length, "Filas del día"], [corte.resumen.length, "Grupos de producto"], [corte.combos.length, "Filas de combos"], [corte.incidencias.length, "Incidencias"]];
+  const stats = indicadoresCorte(corte);
   const el = $("validation-body");
   el.className = "";
   el.innerHTML = `
-    <div class="stats">${stats.map(([total, label]) => `<div class="stat"><b>${numero.format(total)}</b><span>${label}</span></div>`).join("")}</div>
+    <div class="stats">${stats.map(([total, label, descripcion]) => `<div class="stat" title="${descripcion}"><b>${total === null ? "—" : numero.format(total)}</b><span>${label}</span></div>`).join("")}</div>
     ${errores ? '<div class="notice error">Corrige los errores del corte antes de descargar o imprimir.</div>' : ""}
     ${!corte.revisadas.length ? '<div class="notice">No se encontraron ventas en la fecha seleccionada.</div>' : ""}
     <div class="result-bar"><div class="tabs" role="group" aria-label="Vista del corte">
@@ -438,9 +455,9 @@ function cargarEjemplo() {
       venta("F-502", "00550", "Pasta corta 500 g", 20, "Bolsa", "Alimentos", "Pastas"),
       venta("F-503", "00730", "Agua mineral 600 ml", 48, "Botella", "Bebidas", "Agua"),
       venta("F-504", "00730", "Agua mineral 600 ml", 6, "Botella", "Bebidas", "Agua", "COMBO", "CB-22")],
-    [["Fecha de creación", "Factura", "Artículo", "Combo", "Cantidad de artículo"],
-      [fecha, "NE-104", "00120", "CB-10", 2], [fecha, "NE-104", "00440", "CB-10", 3],
-      [fecha, "F-504", "00730", "CB-22", 6]]
+    [["Fecha de creación", "Factura", "Artículo", "Combo", "Cantidad", "Cantidad de artículo"],
+      [fecha, "NE-104", "00120", "CB-10", 2, 2], [fecha, "NE-104", "00440", "CB-10", null, 3],
+      [fecha, "F-504", "00730", "CB-22", 1, 6]]
   ];
   responsables.clear();
   fuentes.forEach((fuente, i) => {
