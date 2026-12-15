@@ -3,6 +3,10 @@
 {
   const claveConfiguracion = "almacen.github.v1";
   const archivoPublicado = "datos/picking.json";
+  const archivosSitio = [
+    "index.html", "styles.css", "engine.js", "reportes.js", "app.js", "admin.js",
+    "vendor/xlsx.full.min.js", "vendor/LICENSE"
+  ];
   const camposGitHub = ["repo", "branch", "folder", "token"];
   const form = $("github-form");
   const guardar = $("github-save");
@@ -49,19 +53,21 @@
     mensaje.classList.toggle("error", error);
   }
 
-  function estadoPublicacion() {
+  function conexionPendiente() {
     const formulario = leerFormulario();
-    const cambiado = configuracion && camposGitHub.some(campo => formulario[campo] !== configuracion[campo]);
-    const mensaje = !configuracion || cambiado
-      ? "Completa los datos y pulsa Guardar y probar conexión antes de publicar."
-      : !corte || ejemplo ? "En Nuevo corte, carga tus tres reportes y pulsa Procesar corte antes de publicar."
-      : corte.incidencias.some(item => item.tipo === "Error") ? "Abre Validación e Incidencias para revisar los errores del corte antes de publicar."
-      : !corte.resumen.length ? "El corte no tiene productos para picking. Revisa la fecha y los reportes en Nuevo corte."
-      : "";
+    return !configuracion || camposGitHub.some(campo => formulario[campo] !== configuracion[campo]);
+  }
+
+  function validarPublicacion() {
+    if (ocupado) return false;
+    if (!conexionPendiente()) return true;
+    avisar("Completa los datos y pulsa Guardar y probar conexión antes de publicar.", true);
+    return false;
+  }
+
+  function estadoPublicacion() {
     guardar.disabled = ocupado;
     publicar.disabled = ocupado;
-    $("github-state").textContent = mensaje;
-    return mensaje;
   }
 
   function solicitarGitHub(datos, ruta = "", opciones = {}) {
@@ -110,17 +116,7 @@
     }
   }
 
-  function capturarPicking() {
-    return {
-      version: 1,
-      fecha: corte.fecha,
-      resumen: corte.resumen.map(item => Object.fromEntries(agregado.map(([campo]) => [campo, item[campo]]))),
-      encargados: lineasDelCorte(corte.resumen).map(({ linea, key }) => [linea, limpio(responsables.get(key))])
-    };
-  }
-
-  function base64(texto) {
-    const bytes = new TextEncoder().encode(texto);
+  function base64(bytes) {
     let binario = "";
     for (let offset = 0; offset < bytes.length; offset += 8192) {
       binario += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -128,27 +124,69 @@
     return btoa(binario);
   }
 
-  async function subirPicking(datos, picking) {
-    const ruta = [datos.folder, archivoPublicado].filter(Boolean).join("/").split("/").map(encodeURIComponent).join("/");
-    const recurso = "/contents/" + ruta;
-    const existente = await solicitarGitHub(datos, recurso + "?ref=" + encodeURIComponent(datos.branch));
-    let sha;
-    if (existente.status !== 404) {
-      comprobarRespuesta(existente, "consultar el archivo de picking", "El archivo de picking no está disponible.");
-      const archivo = await existente.json();
-      if (archivo.type !== "file" || !archivo.sha) throw new Error("La ruta de publicación debe apuntar a un archivo.");
-      sha = archivo.sha;
-    }
-    const respuesta = await solicitarGitHub(datos, recurso, {
-      method: "PUT",
-      body: JSON.stringify({
-        message: "Actualiza el picking del " + picking.fecha,
-        content: base64(JSON.stringify(picking, null, 2) + "\n"),
-        branch: datos.branch,
-        ...(sha ? { sha } : {})
-      })
+  async function leerArchivoSitio(nombre, carpeta, revision) {
+    const url = new URL("./" + nombre, location.href);
+    url.searchParams.set("publicacion", revision);
+    const respuesta = await fetch(url, {
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000)
     });
-    comprobarRespuesta(respuesta, "publicar el corte", "No hay acceso de escritura al repositorio o la rama ya no existe.");
+    if (!respuesta.ok) throw new Error("No se pudo leer el archivo del sitio " + nombre + ".");
+    const tipo = respuesta.headers.get("Content-Type") ?? "";
+    if (nombre !== "index.html" && tipo.includes("text/html")) {
+      throw new Error("La dirección de " + nombre + " devolvió una página en lugar del archivo.");
+    }
+    const bytes = new Uint8Array(await respuesta.arrayBuffer());
+    const cabecera = new TextEncoder().encode("blob " + bytes.length + "\0");
+    const objeto = new Uint8Array(cabecera.length + bytes.length);
+    objeto.set(cabecera);
+    objeto.set(bytes, cabecera.length);
+    // Git identifica estos archivos con el SHA-1 de su representación como blob.
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-1", objeto));
+    const sha = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+    const path = carpeta ? carpeta + "/" + nombre : nombre;
+    return { path, sha, bytes };
+  }
+
+  async function gitDatos(datos, ruta, accion, solicitud) {
+    const opciones = solicitud && { method: solicitud.metodo ?? "POST", body: JSON.stringify(solicitud.cuerpo) };
+    const respuesta = await solicitarGitHub(datos, ruta, opciones);
+    comprobarRespuesta(respuesta, accion, "GitHub no encontró el repositorio o la rama configurada.");
+    return respuesta.json();
+  }
+
+  async function subirSitio(datos) {
+    if (!crypto.subtle || !["https:", "http:"].includes(location.protocol)) {
+      throw new Error("Abre la herramienta desde GitHub Pages o desde un servidor local para publicar sus archivos.");
+    }
+    const rama = await gitDatos(datos, "/branches/" + encodeURIComponent(datos.branch), "consultar la rama");
+    const base = rama.commit.sha;
+    const arbolBase = rama.commit.commit.tree.sha;
+    const arbol = await gitDatos(datos, "/git/trees/" + arbolBase + "?recursive=1", "leer los archivos de la rama");
+    const remotos = new Map(arbol.tree.filter(item => item.type === "blob").map(item => [item.path, item.sha]));
+    const revision = String(Date.now());
+    const archivos = await Promise.all(archivosSitio.map(nombre => leerArchivoSitio(nombre, datos.folder, revision)));
+    const modificados = archivos.filter(({ path, sha }) => remotos.get(path) !== sha);
+    if (!modificados.length) return false;
+    const tree = await Promise.all(modificados.map(async ({ path, bytes }) => {
+      const blob = await gitDatos(datos, "/git/blobs", "subir los archivos del sitio", {
+        cuerpo: { content: base64(bytes), encoding: "base64" }
+      });
+      return { path, mode: "100644", type: "blob", sha: blob.sha };
+    }));
+    const nuevoArbol = await gitDatos(datos, "/git/trees", "preparar los archivos del sitio", {
+      cuerpo: { base_tree: arbolBase, tree }
+    });
+    const commit = await gitDatos(datos, "/git/commits", "preparar la publicación", {
+      cuerpo: { message: "Actualiza la herramienta de cortes de picking", tree: nuevoArbol.sha, parents: [base] }
+    });
+    const ref = datos.branch.split("/").map(encodeURIComponent).join("/");
+    await gitDatos(datos, "/git/refs/heads/" + ref, "publicar los cambios del sitio", {
+      metodo: "PATCH", cuerpo: { sha: commit.sha, force: false }
+    });
+    return true;
   }
 
   async function cargarPickingPublicado() {
@@ -214,21 +252,13 @@
     });
   });
   publicar.addEventListener("click", () => {
-    if (ocupado) return;
-    const pendiente = estadoPublicacion();
-    if (pendiente) {
-      avisar(pendiente, true);
-      return;
-    }
-    const picking = capturarPicking();
-    ejecutarAccion("Publicando el corte en GitHub…", async () => {
-      await subirPicking(configuracion, picking);
-      avisar("Corte publicado en GitHub. Aparecerá en los demás equipos al abrir la página después del despliegue de GitHub Pages.");
+    if (!validarPublicacion()) return;
+    ejecutarAccion("Publicando los archivos del sitio en GitHub…", async () => {
+      const publicado = await subirSitio(configuracion);
+      avisar(publicado
+        ? "Archivos del sitio publicados en GitHub. Los demás equipos los verán cuando termine el despliegue de GitHub Pages."
+        : "Los archivos de esta versión ya están publicados en la rama seleccionada.");
     });
-  });
-  document.addEventListener("picking:actualizado", () => {
-    if (!ocupado) avisar("");
-    estadoPublicacion();
   });
   estadoPublicacion();
   cargarPickingPublicado();

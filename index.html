@@ -8,8 +8,8 @@
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js"></script>
 <script defer src="./reportes.js"></script>
-<script defer src="./app.js"></script>
-<script defer src="./admin.js?v=2"></script>
+<script defer src="./app.js?v=3"></script>
+<script defer src="./admin.js?v=3"></script>
 </head>
 <body>
 <div class="layout">
@@ -34,7 +34,7 @@
       <div class="settings">
         <label>Fecha del corte<input type="date" id="cut-date" required></label>
         <label>Decimales en cantidades de texto<select id="decimal"><option value=",">Coma (1.234,50)</option><option value=".">Punto (1,234.50)</option></select></label>
-        <button id="run" class="button primary"><span data-icon="check"></span> Procesar corte</button>
+        <button id="run" class="button primary"><span data-icon="check"></span> Publicar corte</button>
       </div>
       <p id="load-message" class="message" role="status" hidden></p>
     </section>
@@ -49,7 +49,7 @@
     <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
       <div class="panel-head">
         <div class="heading-icon" data-icon="upload"></div>
-        <div><h2 id="admin-title">Publicar en GitHub</h2><p>Comparte el resumen del corte y los encargados con los equipos que abran la herramienta en GitHub Pages.</p></div>
+        <div><h2 id="admin-title">Publicar en GitHub</h2><p>Actualiza los archivos de la herramienta en el repositorio y la rama configurados.</p></div>
       </div>
       <form id="github-form" autocomplete="off">
         <div class="github-fields">
@@ -72,8 +72,7 @@
           <button class="button primary" id="github-publish" type="button" aria-describedby="github-state">Publicar cambios</button>
         </div>
         <p id="github-message" class="message" role="status" hidden></p>
-        <p id="github-state" class="table-note"></p>
-        <p class="table-note">En un repositorio público, el resumen y los encargados quedan visibles para cualquiera.</p>
+        <p id="github-state" class="table-note">Se publican los archivos del sitio que tienes abierto.</p>
       </form>
     </section>
   </main>

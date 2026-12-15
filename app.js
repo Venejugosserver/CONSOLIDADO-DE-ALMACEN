@@ -264,6 +264,7 @@ function ejecutar() {
     tab = "resumen";
     renderCorte();
     renderPicking();
+    return true;
   } catch (error) {
     corte = null;
     mensaje("No se pudo procesar el corte. " + error.message, true);
@@ -352,7 +353,6 @@ function lineasDelCorte(productos) {
 }
 
 function renderPicking() {
-  document.dispatchEvent(new Event("picking:actualizado"));
   const publicado = !corte && pickingPublicado;
   const activo = corte ?? pickingPublicado;
   const lineas = lineasDelCorte(activo?.resumen ?? []);
@@ -456,7 +456,9 @@ function cargarEjemplo() {
 
 $("cut-date").addEventListener("change", invalidar);
 $("decimal").addEventListener("change", invalidar);
-$("run").addEventListener("click", ejecutar);
+$("run").addEventListener("click", () => {
+  if (ejecutar()) location.hash = "#validacion";
+});
 $("demo").addEventListener("click", cargarEjemplo);
 const enlacesSecciones = [...document.querySelectorAll(".sidebar nav a")];
 
