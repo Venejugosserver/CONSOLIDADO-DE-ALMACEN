@@ -16,11 +16,12 @@ const escapeHTML = value => limpio(value).replace(/[&<>"']/g, char => ({ "&": "&
 const drawIcon = name => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
 document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = drawIcon(el.dataset.icon); });
 
-const fuentes = [
+const tiposFuente = [
   { nombre: "Diamondsoft", nota: "Módulo B · Notas de entrega" },
   { nombre: "Mobilvendor", nota: "Facturas fiscales" },
   { nombre: "ReporteDeCombos", nota: "Ventas facturadas por combo", catalogo: true }
 ];
+const fuentes = [...tiposFuente];
 const requeridos = ["fecha", "documento", "codigo", "descripcion", "cantidad", "unidad", "linea"];
 const responsables = new Map();
 const numero = new Intl.NumberFormat("es-VE", { maximumSignificantDigits: 15 });
@@ -28,7 +29,10 @@ let corte = null;
 let pickingPublicado = null;
 let tab = "resumen";
 let ejemplo = false;
-let pendientes = 0;
+let respaldoEjemplo = null;
+let restaurandoReportes = false;
+let baseReportes;
+const fuentesOcupadas = new Set();
 const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día" };
 const tipoSeleccionado = () => document.querySelector('input[name="cut-type"]:checked')?.value;
 const claveMediodia = fecha => "almacen.mediodia.v1:" + fecha;
@@ -72,14 +76,19 @@ function mensaje(texto = "", error = false) {
 }
 
 function renderFuentes() {
-  $("sources").innerHTML = fuentes.map((fuente, index) => `
-    <article class="source-card ${fuente.libro ? "loaded" : ""}">
-      <div class="source-title"><span class="source-icon">${drawIcon("table")}</span><div><h3>${fuente.nombre}</h3><p>${fuente.nota}</p></div></div>
-      <p class="file-name">${fuente.libro ? escapeHTML(fuente.archivo) : "Excel o CSV · .xlsx, .xls, .csv"}</p>
-      <div class="actions"><input class="file-input" type="file" id="source-${index}" accept=".xlsx,.xls,.csv" aria-label="Cargar ${fuente.nombre}">
-      <label class="file-button" for="source-${index}">${fuente.libro ? "Cambiar archivo" : "Elegir archivo"}</label>
-      ${fuente.libro ? `<button class="text-button" data-map="${index}">Configurar</button><button class="text-button" data-remove="${index}">Quitar</button>` : ""}</div>
-    </article>`).join("");
+  $("sources").innerHTML = fuentes.map((fuente, index) => {
+    const ocupada = restaurandoReportes || fuentesOcupadas.has(index);
+    const deshabilitado = ocupada ? "disabled" : "";
+    return `
+      <article class="source-card ${fuente.libro ? "loaded" : ""}" aria-busy="${ocupada}">
+        <div class="source-title"><span class="source-icon">${drawIcon("table")}</span><div><h3>${fuente.nombre}</h3><p>${fuente.nota}</p></div></div>
+        <p class="file-name">${fuente.libro ? escapeHTML(fuente.archivo) : "Excel o CSV · .xlsx, .xls, .csv"}</p>
+        <div class="actions"><input class="file-input" type="file" id="source-${index}" accept=".xlsx,.xls,.csv" aria-label="Cargar ${fuente.nombre}" ${deshabilitado}>
+        <label class="file-button" for="source-${index}">${fuente.libro ? "Cambiar archivo" : "Elegir archivo"}</label>
+        ${fuente.libro ? `<button class="text-button" data-map="${index}" ${deshabilitado}>Configurar</button>` : ""}
+        ${fuente.libro && !ejemplo ? `<button class="text-button" data-remove="${index}" ${deshabilitado}>Quitar</button>` : ""}</div>
+      </article>`;
+  }).join("");
   fuentes.forEach((fuente, index) => {
     $("source-" + index).addEventListener("change", event => {
       const archivo = event.target.files[0];
@@ -87,14 +96,80 @@ function renderFuentes() {
     });
   });
   $("sources").querySelectorAll("[data-map]").forEach(el => el.addEventListener("click", () => abrirMapeo(Number(el.dataset.map))));
-  $("sources").querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => {
-    const i = Number(el.dataset.remove);
-    if (ejemplo) limpiarEjemplo();
-    else fuentes[i] = { nombre: fuentes[i].nombre, nota: fuentes[i].nota, catalogo: fuentes[i].catalogo };
+  $("sources").querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => quitarArchivo(Number(el.dataset.remove))));
+  $("run").disabled = restaurandoReportes || fuentesOcupadas.size > 0;
+  $("demo").disabled = $("run").disabled;
+  $("demo").innerHTML = drawIcon("flask") + (ejemplo ? " Volver a mis archivos" : " Probar con datos de ejemplo");
+}
+
+function abrirBaseReportes() {
+  if (baseReportes) return baseReportes;
+  const nombre = "almacen.reportes:" + new URL(".", location.href).pathname;
+  baseReportes = new Promise((resolve, reject) => {
+    const solicitud = indexedDB.open(nombre, 1);
+    solicitud.onupgradeneeded = () => solicitud.result.createObjectStore("archivos");
+    solicitud.onsuccess = () => {
+      const db = solicitud.result;
+      db.onversionchange = () => {
+        db.close();
+        baseReportes = null;
+      };
+      resolve(db);
+    };
+    solicitud.onerror = () => reject(solicitud.error);
+  }).catch(error => {
+    baseReportes = null;
+    throw error;
+  });
+  return baseReportes;
+}
+
+async function operarReporte(index, modo, operacion) {
+  const db = await abrirBaseReportes();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("archivos", modo);
+    const almacen = tx.objectStore("archivos");
+    const lectura = almacen.get(index);
+    let resultado;
+    let fallo;
+    lectura.onsuccess = () => {
+      try {
+        resultado = operacion(almacen, lectura.result);
+      } catch (error) {
+        fallo = error;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => resolve(resultado);
+    tx.onabort = () => reject(fallo ?? tx.error);
+  });
+}
+
+function verificarArchivoGuardado(guardado, actual) {
+  if (guardado?.id !== actual.id) {
+    throw new Error("Este archivo cambió en otra pestaña. Actualiza la página para ver la versión guardada.");
+  }
+}
+
+async function quitarArchivo(index) {
+  if (restaurandoReportes || fuentesOcupadas.has(index) || ejemplo) return;
+  fuentesOcupadas.add(index);
+  const fuente = fuentes[index];
+  renderFuentes();
+  try {
+    await operarReporte(index, "readwrite", (almacen, guardado) => {
+      verificarArchivoGuardado(guardado, fuente);
+      almacen.delete(index);
+    });
+    fuentes[index] = tiposFuente[index];
     invalidar();
+    mensaje(fuente.archivo + " se quitó de la carga.");
+  } catch (error) {
+    mensaje("No se pudo quitar el archivo. " + error.message, true);
+  } finally {
+    fuentesOcupadas.delete(index);
     renderFuentes();
-    mensaje();
-  }));
+  }
 }
 
 function leerHoja(libro, hoja, filaCabecera, soloCabecera = false) {
@@ -153,46 +228,78 @@ function prepararLibro(fuente, libro, archivo) {
 
 function limpiarEjemplo() {
   if (!ejemplo) return;
-  for (let i = 0; i < fuentes.length; i++) {
-    const { nombre, nota, catalogo } = fuentes[i];
-    fuentes[i] = { nombre, nota, catalogo };
+  fuentes.splice(0, fuentes.length, ...respaldoEjemplo.fuentes);
+  $("cut-date").value = respaldoEjemplo.fecha;
+  $("decimal").value = respaldoEjemplo.decimal;
+  for (const control of document.querySelectorAll('input[name="cut-type"]')) {
+    control.checked = control.value === respaldoEjemplo.tipo;
   }
+  respaldoEjemplo = null;
   responsables.clear();
-  $("cut-midday").checked = false;
-  $("cut-close").checked = false;
   ejemplo = false;
+  invalidar();
   mostrarReferencia();
 }
 
+async function abrirArchivo(index, archivo, id, configuracion) {
+  const extension = archivo.name.split(".").pop().toLowerCase();
+  if (!["csv", "xlsx", "xls"].includes(extension)) throw new Error("Selecciona un archivo .xlsx, .xls o .csv.");
+  const data = await archivo.arrayBuffer();
+  let libro;
+  if (extension === "csv") {
+    let texto;
+    try { texto = new TextDecoder("utf-8", { fatal: true }).decode(data); }
+    catch { texto = new TextDecoder("windows-1252").decode(data); }
+    libro = XLSX.read(texto, { type: "string", raw: true });
+  } else {
+    libro = XLSX.read(data, { type: "array", cellText: true });
+  }
+  const preparado = prepararLibro(tiposFuente[index], libro, archivo.name);
+  const datos = configuracion
+    ? { ...proponer(preparado, configuracion.hoja, configuracion.filaCabecera), ...configuracion }
+    : {};
+  return { ...preparado, ...datos, id };
+}
+
 async function cargarArchivo(index, archivo) {
+  if (restaurandoReportes || fuentesOcupadas.has(index)) return;
   limpiarEjemplo();
-  invalidar();
-  pendientes++;
-  $("run").disabled = true;
-  $("demo").disabled = true;
+  fuentesOcupadas.add(index);
+  renderFuentes();
   try {
-    const data = await archivo.arrayBuffer();
-    const extension = archivo.name.split(".").pop().toLowerCase();
-    if (!["csv", "xlsx", "xls"].includes(extension)) throw new Error("Selecciona un archivo .xlsx, .xls o .csv.");
-    let libro;
-    if (extension === "csv") {
-      let texto;
-      try { texto = new TextDecoder("utf-8", { fatal: true }).decode(data); }
-      catch { texto = new TextDecoder("windows-1252").decode(data); }
-      libro = XLSX.read(texto, { type: "string", raw: true });
-    } else {
-      libro = XLSX.read(data, { type: "array", cellText: true });
+    const id = crypto.randomUUID();
+    const fuente = await abrirArchivo(index, archivo, id);
+    try {
+      await operarReporte(index, "readwrite", almacen => almacen.put({ archivo, id }, index));
+    } catch {
+      throw new Error("El navegador no permitió guardarlo. El archivo anterior sigue disponible si ya había uno cargado.");
     }
-    fuentes[index] = prepararLibro(fuentes[index], libro, archivo.name);
-    mensaje(archivo.name + " cargado. Revisa la hoja y el mapeo en Configurar.");
+    fuentes[index] = fuente;
+    invalidar();
+    mensaje(archivo.name + " cargado y guardado en este navegador. Revisa el mapeo en Configurar.");
   } catch (error) {
-    mensaje("No se pudo leer " + archivo.name + ". " + error.message, true);
+    mensaje("No se pudo cargar " + archivo.name + ". " + error.message, true);
   } finally {
-    pendientes--;
-    $("run").disabled = pendientes > 0;
-    $("demo").disabled = pendientes > 0;
+    fuentesOcupadas.delete(index);
     renderFuentes();
   }
+}
+
+async function restaurarReportes() {
+  restaurandoReportes = true;
+  renderFuentes();
+  const resultados = await Promise.allSettled(tiposFuente.map(async (_, index) => {
+    const guardado = await operarReporte(index, "readonly", (_, registro) => registro);
+    if (!guardado) return;
+    const { archivo, id, configuracion } = guardado;
+    fuentes[index] = await abrirArchivo(index, archivo, id, configuracion);
+  }));
+  restaurandoReportes = false;
+  renderFuentes();
+  const fallidos = resultados.flatMap((resultado, index) =>
+    resultado.status === "rejected" ? [tiposFuente[index].nombre] : []);
+  if (fallidos.length) mensaje("El navegador no permitió recuperar los archivos guardados de " + fallidos.join(", ") + ".", true);
+  else if (fuentes.some(fuente => fuente.libro)) mensaje("Se recuperaron los archivos guardados en este navegador.");
 }
 
 function opciones(headers, value, omit = "Sin asignar") {
@@ -234,7 +341,8 @@ function abrirMapeo(index) {
       datos = proponer(fuente, datos.hoja, Number(event.target.value));
       pintar();
     });
-    $("map-save").addEventListener("click", () => {
+    $("map-save").addEventListener("click", async () => {
+      if (fuentesOcupadas.has(index)) return;
       if (!$("map-row").checkValidity() || !$("map-row").value) return $("map-row").reportValidity();
       $("map-content").querySelectorAll("[data-field]").forEach(el => { datos.mapeo[el.dataset.field] = el.value; });
       if (!fuente.catalogo) {
@@ -242,15 +350,40 @@ function abrirMapeo(index) {
         datos.codigoCombo = $("map-combo-id").value;
         datos.valoresCombo = $("map-values").value.split(",").map(limpio).filter(Boolean);
       }
-      const problema = validarMapeo({ ...fuente, ...datos });
+      const fuenteActualizada = { ...fuente, ...datos };
+      const problema = validarMapeo(fuenteActualizada);
       if (problema) {
         $("map-error").hidden = false;
         $("map-error").textContent = problema;
         return;
       }
-      fuentes[index] = { ...fuente, ...datos };
+      const guardar = $("map-save");
+      if (!ejemplo) {
+        const camposGuardados = ["hoja", "filaCabecera", "mapeo", "combo", "codigoCombo", "valoresCombo"];
+        const configuracion = Object.fromEntries(camposGuardados.map(campo => [campo, fuenteActualizada[campo]]));
+        guardar.disabled = true;
+        fuentesOcupadas.add(index);
+        renderFuentes();
+        try {
+          await operarReporte(index, "readwrite", (almacen, guardado) => {
+            verificarArchivoGuardado(guardado, fuente);
+            almacen.put({ ...guardado, configuracion }, index);
+          });
+        } catch (error) {
+          if (guardar.isConnected) {
+            $("map-error").hidden = false;
+            $("map-error").textContent = "No se pudo guardar el mapeo. " + error.message;
+          }
+          return;
+        } finally {
+          guardar.disabled = false;
+          fuentesOcupadas.delete(index);
+          renderFuentes();
+        }
+      }
+      fuentes[index] = fuenteActualizada;
       invalidar();
-      $("mapping").close();
+      if (guardar.isConnected) $("mapping").close();
       mensaje("Configuración guardada para " + fuente.nombre + ".");
     });
   }
@@ -503,6 +636,13 @@ function demoLibro(rows) {
 }
 
 function cargarEjemplo() {
+  if (ejemplo) {
+    limpiarEjemplo();
+    renderFuentes();
+    mensaje();
+    return;
+  }
+  respaldoEjemplo = { fuentes: [...fuentes], fecha: $("cut-date").value, decimal: $("decimal").value, tipo: tipoSeleccionado() };
   const fecha = "2026-12-14";
   const columnasVenta = [...Object.values(campos).map(([title]) => title), "Tipo de venta", "Código combo"];
   const venta = (doc, codigo, descripcion, cantidad, empaque, linea, sublinea, marca = "", combo = "") =>
@@ -524,7 +664,7 @@ function cargarEjemplo() {
       [fecha, "F-504", "00730", "CB-22", 1, 6]]
   ];
   responsables.clear();
-  fuentes.forEach((fuente, i) => {
+  tiposFuente.forEach((fuente, i) => {
     fuentes[i] = prepararLibro(fuente, demoLibro(reportes[i]), ["diamondsoft-demo.xlsx", "mobilvendor-demo.xlsx", "combos-demo.xlsx"][i]);
     if (i !== 2) Object.assign(fuentes[i], { combo: "12", codigoCombo: "13", valoresCombo: ["COMBO"] });
   });
@@ -568,4 +708,4 @@ $("cut-midday").checked = false;
 $("cut-close").checked = false;
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-renderFuentes();
+restaurarReportes();
