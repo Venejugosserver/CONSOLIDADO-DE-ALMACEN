@@ -12,8 +12,11 @@ function turnoSincronizacion(ahora) {
 }
 
 function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion }) {
-  const ruta = "/contents/almacen-sync/copia-v1.json.gz";
-  const configuracionLocal = "almacen.sync.privado.v1:" + new URL(".", location.href).pathname;
+  const repositorio = "Venejugosserver/CONSOLIDADO-DE-ALMACEN";
+  const ubicacion = "almacen-sync/copia-v2.bin";
+  const ruta = "/contents/" + ubicacion;
+  const configuracionLocal = "almacen.sync.cifrado.v2:" + new URL(".", location.href).pathname;
+  const formato = new TextEncoder().encode("ALMSYNC2");
   const claveVista = "sync:preferencias";
   const claveRevision = "sync:revision";
   const claveRevisionVista = "sync:revision-vista";
@@ -25,6 +28,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   const mensaje = $("sync-message");
   const controles = ["sync-save", "sync-publish", "sync-pull"].map($);
   let config = cargarConfig();
+  let acceso = null;
   let ocupado = false;
   let aplicando = false;
   let ultimoTurno = "";
@@ -33,9 +37,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   let ultimoSondeo = 0;
 
   function leerForm() {
-    return { repo: $("sync-repo").value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/\/+$/, "").replace(/\.git$/i, ""),
-      branch: $("sync-branch").value.trim().replace(/^refs\/heads\//, ""),
-      token: $("sync-token").value.trim(), folder: "" };
+    return { repo: repositorio, branch: $("sync-branch").value.trim().replace(/^refs\/heads\//, ""),
+      token: $("sync-token").value.trim() };
   }
 
   function cargarConfig() {
@@ -43,7 +46,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       const datos = JSON.parse(localStorage.getItem(configuracionLocal));
       if (!datos) return null;
       validarConfiguracion(datos);
-      return datos;
+      return datos.repo === repositorio ? datos : null;
     } catch {
       return null;
     }
@@ -51,7 +54,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
 
   function listo() {
     const campos = leerForm();
-    return config && ["repo", "branch", "token"].every(campo => campos[campo] === config[campo]);
+    return acceso && config && !$("sync-clave").value && ["repo", "branch", "token"].every(campo => campos[campo] === config[campo]);
   }
 
   function estado(texto, error = false) {
@@ -87,7 +90,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   }
 
   function identificador(datos) {
-    return "sync:destino:" + llave([datos.repo]) + ":" + datos.branch;
+    return "sync:destino:cifrado:" + llave([datos.repo]) + ":" + datos.branch;
   }
 
   async function leerDatos(datos) {
@@ -179,7 +182,6 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     const texto = JSON.stringify({ version: 1, registros, referencias: local.referencias });
     const flujo = new Blob([texto]).stream().pipeThrough(new CompressionStream("gzip"));
     const bytes = new Uint8Array(await new Response(flujo).arrayBuffer());
-    if (bytes.length > 100 * 1024 * 1024) throw new Error("La copia comprimida supera el límite de 100 MB por archivo de GitHub.");
     return bytes;
   }
 
@@ -209,20 +211,72 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     }) };
   }
 
-  async function verificarPrivado(datos) {
-    const respuesta = await solicitarGitHub(datos);
-    comprobarRespuesta(respuesta, "consultar el repositorio privado", "No se encontró " + datos.repo + " o el token no tiene acceso de lectura.");
-    const repo = await respuesta.json();
-    if (repo.private !== true || repo.visibility !== "private" || repo.has_pages !== false) {
-      throw new Error("Selecciona un repositorio privado, con GitHub Pages desactivado, para guardar los datos.");
+  function claveDeAcceso(datos) {
+    return "sync:clave:cifrada:" + datos.repo.toLowerCase() + ":" + datos.branch;
+  }
+
+  function mismaSal(a, b) {
+    return Boolean(a && b && a.length === b.length && a.every((byte, i) => byte === b[i]));
+  }
+
+  function leerCabecera(bytes) {
+    const finSal = formato.length + 16;
+    const finIv = finSal + 12;
+    if (bytes.length <= finIv + 16 || !mismaSal(bytes.subarray(0, formato.length), formato)) {
+      throw new Error("El archivo de GitHub no tiene el formato de copia cifrada esperado.");
     }
-    return repo;
+    return { sal: bytes.subarray(formato.length, finSal), iv: bytes.subarray(finSal, finIv),
+      cifrado: bytes.subarray(finIv) };
+  }
+
+  function datosAutenticados(datos, sal) {
+    return new TextEncoder().encode("ALMSYNC2|" + datos.repo.toLowerCase() + "|" + datos.branch + "|" + base64(sal));
+  }
+
+  async function derivarClave(frase, sal) {
+    const encoder = new TextEncoder();
+    const material = await crypto.subtle.importKey("raw", encoder.encode(frase.normalize("NFC")), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: sal, iterations: 600000 }, material,
+      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+
+  async function cifrarCopia(datos, bytes) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cifrado = new Uint8Array(await crypto.subtle.encrypt({
+      name: "AES-GCM", iv, additionalData: datosAutenticados(datos, acceso.sal)
+    }, acceso.clave, bytes));
+    const archivo = new Uint8Array(formato.length + acceso.sal.length + iv.length + cifrado.length);
+    archivo.set(formato, 0);
+    archivo.set(acceso.sal, formato.length);
+    archivo.set(iv, formato.length + acceso.sal.length);
+    archivo.set(cifrado, formato.length + acceso.sal.length + iv.length);
+    if (archivo.length > 100 * 1024 * 1024) throw new Error("La copia cifrada supera el límite de 100 MB por archivo de GitHub.");
+    return archivo;
+  }
+
+  async function descifrarCopia(datos, cabecera, credencial) {
+    if (mismaSal(cabecera.sal, credencial?.sal)) {
+      try {
+        return new Uint8Array(await crypto.subtle.decrypt({
+          name: "AES-GCM", iv: cabecera.iv, additionalData: datosAutenticados(datos, cabecera.sal)
+        }, credencial.clave, cabecera.cifrado));
+      } catch {
+        // Una clave distinta o una copia alterada fallan la autenticación.
+      }
+    }
+    throw new Error("La clave no coincide con la copia cifrada. Escribe la misma clave del primer equipo y guarda la conexión.");
+  }
+
+  async function verificarRepositorio(datos) {
+    const respuesta = await solicitarGitHub(datos);
+    comprobarRespuesta(respuesta, "consultar el repositorio", "No se encontró " + datos.repo + " o el token no tiene acceso.");
+    return respuesta.json();
   }
 
   async function verificarRama(datos, repo) {
     const respuesta = await solicitarGitHub(datos, "/branches/" + encodeURIComponent(datos.branch));
     const sugerencia = repo.default_branch ? " La rama predeterminada de GitHub es «" + repo.default_branch + "»." : "";
-    comprobarRespuesta(respuesta, "consultar la rama privada",
+    comprobarRespuesta(respuesta, "consultar la rama",
       "No se pudo abrir la rama «" + datos.branch + "» de " + datos.repo + "." + sugerencia);
     const rama = await respuesta.json();
     const sha = rama.commit?.sha;
@@ -244,22 +298,29 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   function mostrarConexion(datos, rama, copia) {
     $("sync-destino").textContent = datos.repo;
     $("sync-rama").textContent = rama.name ?? datos.branch;
-    $("sync-copia").textContent = copia ? "Encontrada · " + copia.sha.slice(0, 7) : "Aún no publicada";
+    $("sync-copia").textContent = copia ? "Cifrada · " + copia.sha.slice(0, 7) : "Aún no publicada";
+    $("sync-link").hidden = !copia;
+    if (copia) $("sync-link").href = "https://github.com/" + datos.repo + "/blob/" +
+      (copia.commit ?? rama.commit.sha) + "/" + ubicacion;
   }
 
-  async function descargarCopia(datos, remota) {
-    if (remota.encoding === "base64" && remota.content) return desempaquetar(decodificar(remota.content));
+  async function descargarArchivo(datos, remota) {
+    if (remota.encoding === "base64" && remota.content) return decodificar(remota.content);
     const respuesta = await solicitarGitHub(datos, "/git/blobs/" + remota.sha, { tiempo: 90000 });
     comprobarRespuesta(respuesta, "descargar la copia", "No se pudo recuperar el contenido de la copia.");
     const blob = await respuesta.json();
-    return desempaquetar(decodificar(blob.content));
+    return decodificar(blob.content);
+  }
+
+  async function descargarCopia(datos, remota) {
+    const cabecera = leerCabecera(await descargarArchivo(datos, remota));
+    return desempaquetar(await descifrarCopia(datos, cabecera, acceso));
   }
 
   async function publicarCopia(datos, local, remota) {
-    const bytes = await empaquetar(local);
-    await verificarPrivado(datos);
+    const bytes = await cifrarCopia(datos, await empaquetar(local));
     const respuesta = await solicitarGitHub(datos, ruta, { method: "PUT", tiempo: 90000, body: JSON.stringify({
-      message: "Sincroniza los datos de almacén",
+      message: "Actualiza la copia cifrada de almacén",
       branch: datos.branch,
       content: base64(bytes),
       ...(remota ? { sha: remota.sha } : {})
@@ -267,42 +328,21 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     comprobarRespuesta(respuesta, "publicar la copia", "El token no permite escribir en la rama seleccionada.");
     const resultado = await respuesta.json();
     const sha = resultado.content?.sha;
-    if (!sha) throw new Error("GitHub no confirmó la escritura de la copia.");
-    const db = await abrirBaseReportes();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction("archivos", "readwrite");
-      tx.objectStore("archivos").put({ sha, revision: local.revision, revisionVista: local.revisionVista }, identificador(datos));
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error);
-    });
-    return { sha };
+    const commit = resultado.commit?.sha;
+    if (![sha, commit].every(valor => /^[a-f0-9]{40}$/i.test(valor ?? ""))) {
+      throw new Error("GitHub no confirmó el commit de la copia cifrada.");
+    }
+    const publicada = await consultarCopia(datos, commit);
+    if (publicada?.sha !== sha) {
+      throw new Error("GitHub devolvió un commit, pero aún no pude verificar el archivo cifrado. Usa Traer copia para comprobarlo.");
+    }
+    await operarReporte(identificador(datos), "readwrite", almacen =>
+      almacen.put({ sha, revision: local.revision, revisionVista: local.revisionVista }, identificador(datos)), { marcarCambios: false });
+    return { sha, commit };
   }
 
   function tieneDatos(local) {
     return local.referencias.length > 0 || local.registros.some(([clave]) => clave !== claveVista);
-  }
-
-  async function mismosDatosOperativos(local, copia) {
-    const base = new Map(copia.registros.filter(([clave]) => clave !== claveVista));
-    const actuales = local.registros.filter(([clave]) => clave !== claveVista);
-    if (actuales.length !== base.size || JSON.stringify([...local.referencias].sort()) !==
-      JSON.stringify([...copia.referencias].sort())) return false;
-    for (const [clave, item] of actuales) {
-      const original = base.get(clave);
-      if (!original) return false;
-      if (!Number.isInteger(clave)) {
-        if (JSON.stringify(original) !== JSON.stringify(item)) return false;
-        continue;
-      }
-      const { archivo, ...metadatos } = item;
-      const { archivo: archivoOriginal, ...metadatosOriginales } = original;
-      if (JSON.stringify(metadatos) !== JSON.stringify(metadatosOriginales) ||
-        archivo.name !== archivoOriginal.name || archivo.size !== archivoOriginal.size) return false;
-      const bytes = new Uint8Array(await archivo.arrayBuffer());
-      const pareja = new Uint8Array(await archivoOriginal.arrayBuffer());
-      if (!bytes.every((byte, i) => byte === pareja[i])) return false;
-    }
-    return true;
   }
 
   async function sincronizar(modo) {
@@ -313,7 +353,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       return false;
     }
     if (!listo()) {
-      if (modo === "publicar" || modo === "traer") estado("Guarda la conexión al repositorio privado antes de sincronizar.", true);
+      if (modo === "publicar" || modo === "traer") estado("Guarda la conexión de GitHub y la clave de cifrado antes de sincronizar.", true);
       return false;
     }
     const datos = config;
@@ -322,21 +362,12 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     try {
       if (modo === "publicar" || modo === "auto") await recordarVista();
       const local = await leerDatos(datos);
-      const repo = await verificarPrivado(datos);
+      const repo = await verificarRepositorio(datos);
       const rama = await verificarRama(datos, repo);
       const remota = await consultarCopia(datos, rama.commit.sha);
       mostrarConexion(datos, rama, remota);
-      let cambiosLocales = local.remoto ? local.revision !== local.remoto.revision : tieneDatos(local);
+      const cambiosLocales = local.remoto ? local.revision !== local.remoto.revision : tieneDatos(local);
       const cambióRemota = remota && remota.sha !== local.remoto?.sha;
-      // Las versiones anteriores registraban tareas de consulta como ediciones.
-      if (cambióRemota && cambiosLocales && local.remoto && !("revisionVista" in local.remoto)) {
-        try {
-          const original = await descargarCopia(datos, { sha: local.remoto.sha });
-          cambiosLocales = !await mismosDatosOperativos(local, original);
-        } catch {
-          // Conserva la protección de conflictos si GitHub no entrega la base anterior.
-        }
-      }
       if (cambióRemota || (modo === "traer" && remota)) {
         if (cambiosLocales && modo !== "traer") {
           estado("Hay una copia más reciente o sin vincular en GitHub y cambios locales pendientes. Revisa la copia con Traer copia de GitHub.", true);
@@ -357,7 +388,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         if (cambiosLocales || vistaEditada || (!remota && tieneDatos(local))) {
           const publicada = await publicarCopia(datos, local, remota);
           mostrarConexion(datos, rama, publicada);
-          estado("Datos publicados en el repositorio privado. " + new Date().toLocaleTimeString("es-VE", { timeZone: "America/Caracas" }));
+          estado("Copia cifrada publicada y verificada en " + datos.branch + " · commit " + publicada.commit.slice(0, 7) + ".");
         } else if (modo === "publicar") {
           estado(tieneDatos(local) ? "GitHub ya tiene los últimos cambios de este equipo." : "Carga los reportes antes de publicar la primera copia.");
         }
@@ -383,15 +414,31 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     const datos = leerForm();
     try {
       validarConfiguracion(datos);
-      const repo = await verificarPrivado(datos);
+      const repo = await verificarRepositorio(datos);
       const rama = await verificarRama(datos, repo);
       const remota = await consultarCopia(datos, rama.commit.sha);
       mostrarConexion(datos, rama, remota);
+      const frase = $("sync-clave").value;
+      const claveId = claveDeAcceso(datos);
+      const previa = await operarReporte(claveId, "readonly", (_, valor) => valor ?? null);
+      const cabecera = remota ? leerCabecera(await descargarArchivo(datos, remota)) : null;
+      let credencial = previa;
+      if (frase) {
+        if (frase.length < 16) throw new Error("Usa una frase de cifrado de al menos 16 caracteres.");
+        const sal = cabecera?.sal ?? previa?.sal ?? crypto.getRandomValues(new Uint8Array(16));
+        credencial = { sal, clave: await derivarClave(frase, sal) };
+      }
+      if (!credencial) throw new Error("Escribe una clave de cifrado. En el segundo equipo usa la misma clave del primero.");
+      if (cabecera) await descifrarCopia(datos, cabecera, credencial);
+      await operarReporte(claveId, "readwrite", almacen => almacen.put(credencial, claveId), { marcarCambios: false });
       localStorage.setItem(configuracionLocal, JSON.stringify(datos));
       config = datos;
-      for (const campo of ["repo", "branch"]) $("sync-" + campo).value = datos[campo];
+      acceso = credencial;
+      $("sync-branch").value = datos.branch;
+      $("sync-clave").value = "";
+      $("sync-clave").placeholder = "Clave guardada en este navegador";
       ultimoTurno = "";
-      estado("Conexión privada guardada. La sincronización automática está activa en este navegador.");
+      estado("Conexión y clave verificadas. La sincronización automática está activa en este navegador.");
     } catch (error) {
       estado(error.message, true);
       return;
@@ -414,9 +461,25 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       recordarVista(event.target.matches("[data-assign]")).catch(error => estado(error.message, true));
     }
   });
-  if (config) for (const campo of ["repo", "branch", "token"]) $("sync-" + campo).value = config[campo];
+  if (config) {
+    for (const campo of ["branch", "token"]) $("sync-" + campo).value = config[campo];
+  } else {
+    try {
+      const anterior = JSON.parse(localStorage.getItem("almacen.github.v1"));
+      if (anterior?.repo?.toLowerCase() === repositorio.toLowerCase()) {
+        $("sync-token").value = anterior.token ?? "";
+        $("sync-branch").value = anterior.branch ?? "main";
+      }
+    } catch {
+      // La configuración anterior es opcional.
+    }
+  }
   cargaInicialReportes.then(async () => {
     try {
+      if (config) {
+        acceso = await operarReporte(claveDeAcceso(config), "readonly", (_, valor) => valor ?? null);
+        if (acceso) $("sync-clave").placeholder = "Clave guardada en este navegador";
+      }
       const vista = await operarReporte(claveVista, "readonly", (_, registro) => registro);
       aplicando = true;
       await aplicarVista(vista);

@@ -156,8 +156,8 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 .requiere-guardado { cursor: pointer; }
 .requiere-guardado button:disabled { pointer-events: none; }
 
-.sync-panel { padding-bottom: 18px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
-.sync-panel .github-fields, #app-connection + #github-form { margin-top: 12px; }
+.sync-panel { margin-top: 16px; }
+.sync-panel .github-fields { margin-top: 12px; }
 
 /* Identidad del módulo de almacén */
 h1, h2, h3, .brand, .button, .sidebar nav, .stat b { font-family: var(--font-main); }
@@ -261,7 +261,11 @@ main { padding: 30px clamp(18px, 3.4vw, 50px) 48px; }
 .conexion-resumen div { padding: 10px 12px; border-radius: 8px; background: #eef4ff; }
 .conexion-resumen dt { font-size: 12px; color: var(--muted); }
 .conexion-resumen dd { margin: 5px 0 0; font-weight: 700; overflow-wrap: anywhere; }
-.sync-panel .github-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sync-panel .github-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sync-link { color: var(--azul); text-decoration: underline; }
+@media (max-width: 1100px) {
+  .sync-panel .github-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 @media (min-width: 761px) and (max-width: 1100px) {
   .layout { grid-template-columns: 205px minmax(0, 1fr); }

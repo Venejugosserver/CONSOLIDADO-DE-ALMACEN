@@ -504,7 +504,7 @@ function ejecutar() {
     const mediodia = tipo === "cierre" && !ejemplo
       ? guardados.mediodia?.referencia ?? leerMediodiaAnterior(fecha) : null;
     if (tipo === "cierre" && !mediodia) {
-      return mensaje("Para publicar el cierre, primero publica el corte de mediodía de esta fecha con tus reportes en este navegador.", true);
+      return mensaje("Para publicar el cierre, primero publica el mediodía de esta fecha o recupéralo desde Administración con Traer copia de GitHub.", true);
     }
     const resultado = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha,
       decimal: $("decimal").value, mediodia, exclusiones: fuentes[3].libro ? fuentes[3] : null });

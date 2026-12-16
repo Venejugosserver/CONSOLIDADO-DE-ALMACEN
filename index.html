@@ -4,14 +4,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#223a82">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=12">
+<link rel="stylesheet" href="./styles.css?v=13">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=8"></script>
 <script defer src="./reportes.js?v=9"></script>
 <script defer src="./vistas.js?v=11"></script>
-<script defer src="./app.js?v=12"></script>
-<script defer src="./sincronizacion.js?v=12"></script>
-<script defer src="./admin.js?v=12"></script>
+<script defer src="./app.js?v=13"></script>
+<script defer src="./sincronizacion.js?v=13"></script>
+<script defer src="./admin.js?v=13"></script>
 </head>
 <body>
 <div class="layout">
@@ -24,7 +24,7 @@
       <a href="#facturacion"><span data-icon="table"></span> Reporte Facturación</a>
       <a id="admin-link" href="#administracion"><span data-icon="lock"></span> Administración</a>
     </nav>
-    <div class="sidebar-note"><span data-icon="lock"></span><div><b>Datos de almacén</b><small>Sincronización por repositorio privado</small></div></div>
+    <div class="sidebar-note"><span data-icon="lock"></span><div><b>Datos de almacén</b><small>Sincronización cifrada con GitHub</small></div></div>
   </aside>
   <main>
     <header class="workspace-heading">
@@ -69,11 +69,11 @@
     <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
       <div class="panel-head">
         <div class="heading-icon" data-icon="upload"></div>
-        <div><h2 id="admin-title">Administración de GitHub</h2><p>Sincroniza los datos de un equipo a otro y actualiza la aplicación.</p></div>
+        <div><h2 id="admin-title">Administración de GitHub</h2><p>Publica y recupera los datos del corte en distintos equipos.</p></div>
       </div>
       <section aria-labelledby="sync-title" class="sync-panel">
         <h3 id="sync-title">Sincronización de datos</h3>
-        <p class="table-note">Configura el mismo repositorio privado y rama en todos los dispositivos.</p>
+        <p class="table-note">Usa el mismo repositorio, rama y clave de cifrado en ambos equipos.</p>
         <dl class="conexion-resumen" aria-label="Conexión verificada de datos">
           <div><dt>Repositorio</dt><dd id="sync-destino">Por verificar</dd></div>
           <div><dt>Rama</dt><dd id="sync-rama">Por verificar</dd></div>
@@ -81,44 +81,22 @@
         </dl>
         <form id="sync-form" autocomplete="off">
           <div class="github-fields">
-            <label>Repositorio privado<input id="sync-repo" placeholder="propietario/repositorio" spellcheck="false" required></label>
+            <label>Repositorio<input id="sync-repo" value="Venejugosserver/CONSOLIDADO-DE-ALMACEN" readonly></label>
             <label>Rama<input id="sync-branch" value="main" spellcheck="false" required></label>
-            <label>Token del repositorio privado<input id="sync-token" type="password" autocomplete="off" required></label>
+            <label>Token de GitHub<input id="sync-token" type="password" autocomplete="off" required></label>
+            <label>Clave de cifrado<input id="sync-clave" type="password" autocomplete="off" minlength="16" placeholder="Mínimo 16 caracteres" aria-describedby="sync-clave-ayuda"></label>
           </div>
+          <p class="table-note" id="sync-clave-ayuda">Usa un token con permiso de lectura y escritura en Contents y una frase de cifrado larga y exclusiva. Cada navegador guarda su acceso localmente.</p>
           <div class="github-actions">
-            <button id="sync-save" class="button secondary" type="submit">Guardar conexión privada</button>
+            <button id="sync-save" class="button secondary" type="submit">Guardar y probar conexión</button>
             <button id="sync-publish" class="button primary" type="button">Publicar cambios</button>
             <button id="sync-pull" class="button secondary" type="button">Traer copia de GitHub</button>
           </div>
           <p class="table-note">Publicación automática cada 5 minutos, de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela), mientras la herramienta esté abierta.</p>
           <p id="sync-message" class="message" role="status" hidden></p>
+          <p class="table-note"><a id="sync-link" class="sync-link" target="_blank" rel="noopener" hidden>Ver copia cifrada en GitHub</a></p>
         </form>
       </section>
-      <h3>Archivos de la aplicación</h3>
-      <p class="table-note" id="app-connection">Conexión para publicar el sitio en GitHub Pages.</p>
-      <form id="github-form" autocomplete="off">
-        <div class="github-fields">
-          <label>Repositorio
-            <input id="github-repo" placeholder="propietario/repositorio" autocapitalize="none" spellcheck="false" required>
-          </label>
-          <label>Rama
-            <input id="github-branch" value="main" autocapitalize="none" spellcheck="false" required>
-          </label>
-          <label>Carpeta del sitio
-            <input id="github-folder" placeholder="Vacío si está en la raíz" autocapitalize="none" spellcheck="false">
-          </label>
-          <label>Token de acceso
-            <input id="github-token" type="password" autocomplete="off" spellcheck="false" required>
-          </label>
-        </div>
-        <p class="table-note">Usa un token de alcance fino para este repositorio con permiso <b>Contents: Read and write</b>. La configuración se guarda en este navegador.</p>
-        <div class="github-actions">
-          <button class="button secondary" id="github-save" type="submit">Guardar y probar conexión</button>
-          <button class="button primary" id="github-publish" type="button" aria-describedby="github-state">Publicar aplicación</button>
-        </div>
-        <p id="github-message" class="message" role="status" hidden></p>
-        <p id="github-state" class="table-note">Se publican los archivos del sitio que tienes abierto.</p>
-      </form>
     </section>
   </main>
 </div>
