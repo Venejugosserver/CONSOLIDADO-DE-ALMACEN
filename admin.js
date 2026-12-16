@@ -15,7 +15,10 @@
   let ocupado = false;
 
   function leerFormulario() {
-    return Object.fromEntries(camposGitHub.map(campo => [campo, $("github-" + campo).value.trim()]));
+    const datos = Object.fromEntries(camposGitHub.map(campo => [campo, $("github-" + campo).value.trim()]));
+    datos.repo = datos.repo.replace(/^https:\/\/github\.com\//i, "").replace(/\/+$/, "").replace(/\.git$/i, "");
+    datos.branch = datos.branch.replace(/^refs\/heads\//, "");
+    return datos;
   }
 
   function validarConfiguracion({ repo, branch, folder, token }) {
@@ -107,13 +110,21 @@
       throw new Error("El acceso detectado es de solo lectura. Usa un token con permiso Contents: Read and write.");
     }
     const rama = await solicitarGitHub(datos, "/branches/" + encodeURIComponent(datos.branch));
-    comprobarRespuesta(rama, "consultar la rama", "GitHub no encontró la rama especificada.");
+    comprobarRespuesta(rama, "consultar la rama",
+      "GitHub no encontró la rama «" + datos.branch + "». Rama predeterminada: " + (informacion.default_branch ?? "desconocida") + ".");
+    const confirmada = await rama.json();
     if (datos.folder) {
       const ruta = datos.folder.split("/").map(encodeURIComponent).join("/");
       const carpeta = await solicitarGitHub(datos, "/contents/" + ruta + "?ref=" + encodeURIComponent(datos.branch));
       comprobarRespuesta(carpeta, "consultar la carpeta", "La carpeta del sitio no existe en esta rama.");
       if (!Array.isArray(await carpeta.json())) throw new Error("La ruta del sitio debe apuntar a una carpeta.");
     }
+    const sitio = await solicitarGitHub(datos, "/pages")
+      .then(respuesta => respuesta.ok ? respuesta.json() : null).catch(() => null);
+    const publicada = sitio?.source
+      ? " GitHub Pages publica desde " + sitio.source.branch + " · " + sitio.source.path + "."
+      : "";
+    $("app-connection").textContent = datos.repo + " · " + (confirmada.name ?? datos.branch) + "." + publicada;
   }
 
   function base64(bytes) {

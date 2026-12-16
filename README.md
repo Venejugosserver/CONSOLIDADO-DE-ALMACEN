@@ -26,6 +26,8 @@ El sitio es estático y puede alojarse en GitHub Pages. Incluye SheetJS Communit
 
 En **Administración**, configura en cada navegador el mismo repositorio privado y rama. GitHub Pages debe estar desactivado en ese repositorio. Inicialízalo con un README y usa un token con **Contents: Read and write**. El repositorio de la aplicación puede seguir siendo público.
 
+El recuadro de conexión indica el repositorio, la rama verificada y si existe una copia en esa rama. Cambiar la fecha de consulta mantiene disponibles las actualizaciones de otros equipos.
+
 **Publicar cambios** guarda una copia de los archivos originales, sus mapeos, los cortes y las asignaciones. **Traer copia de GitHub** permite consultar la copia desde otro equipo. El token se guarda solo en el navegador que lo configuró.
 
 Mientras la herramienta está abierta, se sincroniza cada cinco minutos de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela). Si hay cambios incompatibles entre equipos, se conserva la copia local y se indica que existe otra en GitHub. Al traerla, se pide confirmación si hay cambios locales pendientes.

@@ -141,7 +141,7 @@ function abrirBaseReportes() {
   return baseReportes;
 }
 
-async function operarReporte(index, modo, operacion) {
+async function operarReporte(index, modo, operacion, { marcarCambios = true } = {}) {
   const db = await abrirBaseReportes();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("archivos", modo);
@@ -152,7 +152,7 @@ async function operarReporte(index, modo, operacion) {
     lectura.onsuccess = () => {
       try {
         resultado = operacion(almacen, lectura.result);
-        if (modo === "readwrite") almacen.put(crypto.randomUUID(), "sync:revision");
+        if (modo === "readwrite" && marcarCambios) almacen.put(crypto.randomUUID(), "sync:revision");
       } catch (error) {
         fallo = error;
         tx.abort();

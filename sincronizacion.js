@@ -16,6 +16,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   const configuracionLocal = "almacen.sync.privado.v1:" + new URL(".", location.href).pathname;
   const claveVista = "sync:preferencias";
   const claveRevision = "sync:revision";
+  const claveRevisionVista = "sync:revision-vista";
   const claveHistorial = /^cortes:\d{4}-\d{2}-\d{2}$/;
   const claveLegada = /^almacen\.mediodia\.v1:\d{4}-\d{2}-\d{2}$/;
   const esDato = clave => (Number.isInteger(clave) && clave >= 0 && clave < tiposFuente.length) ||
@@ -29,9 +30,11 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   let ultimoTurno = "";
   let intento = 0;
   let turnoVista;
+  let ultimoSondeo = 0;
 
   function leerForm() {
-    return { repo: $("sync-repo").value.trim(), branch: $("sync-branch").value.trim(),
+    return { repo: $("sync-repo").value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/\/+$/, "").replace(/\.git$/i, ""),
+      branch: $("sync-branch").value.trim().replace(/^refs\/heads\//, ""),
       token: $("sync-token").value.trim(), folder: "" };
   }
 
@@ -69,13 +72,18 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     };
   }
 
-  async function recordarVista() {
+  async function recordarVista(asignacionEditada = false) {
     if (ejemplo || aplicando || restaurandoReportes) return;
     const vista = vistaActual();
-    const actual = await operarReporte(claveVista, "readonly", (_, datos) => datos);
-    if (JSON.stringify(actual) !== JSON.stringify(vista)) {
-      await operarReporte(claveVista, "readwrite", almacen => almacen.put(vista, claveVista));
-    }
+    await operarReporte(claveVista, "readwrite", (almacen, actual) => {
+      if (JSON.stringify(actual) === JSON.stringify(vista)) return;
+      almacen.put(vista, claveVista);
+      const revision = crypto.randomUUID();
+      almacen.put(revision, claveRevisionVista);
+      if (asignacionEditada && JSON.stringify(actual?.encargados) !== JSON.stringify(vista.encargados)) {
+        almacen.put(revision, claveRevision);
+      }
+    }, { marcarCambios: false });
   }
 
   function identificador(datos) {
@@ -97,6 +105,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         resolve({
           registros: [...mapa].filter(([clave]) => esDato(clave)),
           revision: mapa.get(claveRevision) ?? null,
+          revisionVista: mapa.get(claveRevisionVista) ?? null,
           remoto: mapa.get(identificador(datos)) ?? null,
           referencias
         });
@@ -111,10 +120,11 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       const tx = db.transaction("archivos", "readwrite");
       const almacen = tx.objectStore("archivos");
       const actual = almacen.get(claveRevision);
+      const vista = almacen.get(claveRevisionVista);
       const claves = almacen.getAllKeys();
       let conflicto = false;
       claves.onsuccess = () => {
-        if ((actual.result ?? null) !== esperado) {
+        if ((actual.result ?? null) !== esperado.revision || (vista.result ?? null) !== esperado.revisionVista) {
           conflicto = true;
           tx.abort();
           return;
@@ -124,7 +134,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         }
         for (const [clave, item] of copia.registros) almacen.put(item, clave);
         almacen.put(revision, claveRevision);
-        almacen.put({ sha, revision }, identificador(datos));
+        almacen.put(revision, claveRevisionVista);
+        almacen.put({ sha, revision, revisionVista: revision }, identificador(datos));
       };
       tx.oncomplete = resolve;
       tx.onabort = () => reject(conflicto
@@ -200,26 +211,40 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
 
   async function verificarPrivado(datos) {
     const respuesta = await solicitarGitHub(datos);
-    comprobarRespuesta(respuesta, "consultar el repositorio privado", "No se encontró el repositorio privado o el token no tiene acceso.");
+    comprobarRespuesta(respuesta, "consultar el repositorio privado", "No se encontró " + datos.repo + " o el token no tiene acceso de lectura.");
     const repo = await respuesta.json();
     if (repo.private !== true || repo.visibility !== "private" || repo.has_pages !== false) {
       throw new Error("Selecciona un repositorio privado, con GitHub Pages desactivado, para guardar los datos.");
     }
+    return repo;
   }
 
-  async function consultarCopia(datos) {
-    const respuesta = await solicitarGitHub(datos, ruta + "?ref=" + encodeURIComponent(datos.branch), {
+  async function verificarRama(datos, repo) {
+    const respuesta = await solicitarGitHub(datos, "/branches/" + encodeURIComponent(datos.branch));
+    const sugerencia = repo.default_branch ? " La rama predeterminada de GitHub es «" + repo.default_branch + "»." : "";
+    comprobarRespuesta(respuesta, "consultar la rama privada",
+      "No se pudo abrir la rama «" + datos.branch + "» de " + datos.repo + "." + sugerencia);
+    const rama = await respuesta.json();
+    const sha = rama.commit?.sha;
+    if (!/^[a-f0-9]{40}$/i.test(sha ?? "")) throw new Error("GitHub no devolvió un commit para la rama seleccionada.");
+    return rama;
+  }
+
+  async function consultarCopia(datos, commit) {
+    const respuesta = await solicitarGitHub(datos, ruta + "?ref=" + encodeURIComponent(commit), {
       accept: "application/vnd.github.object+json"
     });
-    if (respuesta.status === 404) {
-      const rama = await solicitarGitHub(datos, "/branches/" + encodeURIComponent(datos.branch));
-      comprobarRespuesta(rama, "consultar la rama privada", "La rama indicada no existe. Inicializa el repositorio con un README.");
-      return null;
-    }
+    if (respuesta.status === 404) return null;
     comprobarRespuesta(respuesta, "buscar la copia", "No se encontró la copia.");
     const existente = await respuesta.json();
     if (existente.type !== "file" || !/^[a-f0-9]{40}$/i.test(existente.sha)) throw new Error("La copia en GitHub no es un archivo válido.");
     return existente;
+  }
+
+  function mostrarConexion(datos, rama, copia) {
+    $("sync-destino").textContent = datos.repo;
+    $("sync-rama").textContent = rama.name ?? datos.branch;
+    $("sync-copia").textContent = copia ? "Encontrada · " + copia.sha.slice(0, 7) : "Aún no publicada";
   }
 
   async function descargarCopia(datos, remota) {
@@ -241,17 +266,43 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     }) });
     comprobarRespuesta(respuesta, "publicar la copia", "El token no permite escribir en la rama seleccionada.");
     const resultado = await respuesta.json();
+    const sha = resultado.content?.sha;
+    if (!sha) throw new Error("GitHub no confirmó la escritura de la copia.");
     const db = await abrirBaseReportes();
     await new Promise((resolve, reject) => {
       const tx = db.transaction("archivos", "readwrite");
-      tx.objectStore("archivos").put({ sha: resultado.content.sha, revision: local.revision }, identificador(datos));
+      tx.objectStore("archivos").put({ sha, revision: local.revision, revisionVista: local.revisionVista }, identificador(datos));
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
     });
+    return { sha };
   }
 
   function tieneDatos(local) {
     return local.referencias.length > 0 || local.registros.some(([clave]) => clave !== claveVista);
+  }
+
+  async function mismosDatosOperativos(local, copia) {
+    const base = new Map(copia.registros.filter(([clave]) => clave !== claveVista));
+    const actuales = local.registros.filter(([clave]) => clave !== claveVista);
+    if (actuales.length !== base.size || JSON.stringify([...local.referencias].sort()) !==
+      JSON.stringify([...copia.referencias].sort())) return false;
+    for (const [clave, item] of actuales) {
+      const original = base.get(clave);
+      if (!original) return false;
+      if (!Number.isInteger(clave)) {
+        if (JSON.stringify(original) !== JSON.stringify(item)) return false;
+        continue;
+      }
+      const { archivo, ...metadatos } = item;
+      const { archivo: archivoOriginal, ...metadatosOriginales } = original;
+      if (JSON.stringify(metadatos) !== JSON.stringify(metadatosOriginales) ||
+        archivo.name !== archivoOriginal.name || archivo.size !== archivoOriginal.size) return false;
+      const bytes = new Uint8Array(await archivo.arrayBuffer());
+      const pareja = new Uint8Array(await archivoOriginal.arrayBuffer());
+      if (!bytes.every((byte, i) => byte === pareja[i])) return false;
+    }
+    return true;
   }
 
   async function sincronizar(modo) {
@@ -271,10 +322,21 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     try {
       if (modo === "publicar" || modo === "auto") await recordarVista();
       const local = await leerDatos(datos);
-      await verificarPrivado(datos);
-      const remota = await consultarCopia(datos);
-      const cambiosLocales = local.remoto ? local.revision !== local.remoto.revision : tieneDatos(local);
+      const repo = await verificarPrivado(datos);
+      const rama = await verificarRama(datos, repo);
+      const remota = await consultarCopia(datos, rama.commit.sha);
+      mostrarConexion(datos, rama, remota);
+      let cambiosLocales = local.remoto ? local.revision !== local.remoto.revision : tieneDatos(local);
       const cambióRemota = remota && remota.sha !== local.remoto?.sha;
+      // Las versiones anteriores registraban tareas de consulta como ediciones.
+      if (cambióRemota && cambiosLocales && local.remoto && !("revisionVista" in local.remoto)) {
+        try {
+          const original = await descargarCopia(datos, { sha: local.remoto.sha });
+          cambiosLocales = !await mismosDatosOperativos(local, original);
+        } catch {
+          // Conserva la protección de conflictos si GitHub no entrega la base anterior.
+        }
+      }
       if (cambióRemota || (modo === "traer" && remota)) {
         if (cambiosLocales && modo !== "traer") {
           estado("Hay una copia más reciente o sin vincular en GitHub y cambios locales pendientes. Revisa la copia con Traer copia de GitHub.", true);
@@ -285,14 +347,16 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         const copia = await descargarCopia(datos, remota);
         if (trabajandoConReportes()) throw new Error("Termina la operación local antes de recuperar los datos de GitHub.");
         aplicando = true;
-        await escribirDatos(datos, copia, local.revision, remota.sha);
+        await escribirDatos(datos, copia, local, remota.sha);
         invalidar();
         await restaurarReportes();
         await aplicarVista(copia.registros.find(([clave]) => clave === claveVista)?.[1]);
         estado("Se recuperaron los reportes, cortes y ajustes guardados en GitHub.");
       } else if (modo === "publicar" || modo === "auto") {
-        if (cambiosLocales || (!remota && tieneDatos(local))) {
-          await publicarCopia(datos, local, remota);
+        const vistaEditada = modo === "publicar" && local.remoto && local.revisionVista !== (local.remoto.revisionVista ?? null);
+        if (cambiosLocales || vistaEditada || (!remota && tieneDatos(local))) {
+          const publicada = await publicarCopia(datos, local, remota);
+          mostrarConexion(datos, rama, publicada);
           estado("Datos publicados en el repositorio privado. " + new Date().toLocaleTimeString("es-VE", { timeZone: "America/Caracas" }));
         } else if (modo === "publicar") {
           estado(tieneDatos(local) ? "GitHub ya tiene los últimos cambios de este equipo." : "Carga los reportes antes de publicar la primera copia.");
@@ -319,11 +383,13 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     const datos = leerForm();
     try {
       validarConfiguracion(datos);
-      await verificarPrivado(datos);
-      const rama = await solicitarGitHub(datos, "/branches/" + encodeURIComponent(datos.branch));
-      comprobarRespuesta(rama, "consultar la rama", "La rama indicada no existe. Inicializa el repositorio con un README.");
+      const repo = await verificarPrivado(datos);
+      const rama = await verificarRama(datos, repo);
+      const remota = await consultarCopia(datos, rama.commit.sha);
+      mostrarConexion(datos, rama, remota);
       localStorage.setItem(configuracionLocal, JSON.stringify(datos));
       config = datos;
+      for (const campo of ["repo", "branch"]) $("sync-" + campo).value = datos[campo];
       ultimoTurno = "";
       estado("Conexión privada guardada. La sincronización automática está activa en este navegador.");
     } catch (error) {
@@ -341,11 +407,11 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   document.addEventListener("input", event => {
     if (!event.target.matches("[data-assign]")) return;
     clearTimeout(turnoVista);
-    turnoVista = setTimeout(() => recordarVista().catch(error => estado(error.message, true)), 250);
+    turnoVista = setTimeout(() => recordarVista(true).catch(error => estado(error.message, true)), 250);
   });
   document.addEventListener("change", event => {
     if (event.target.matches('#cut-date, #decimal, input[name="cut-type"], [data-assign]')) {
-      recordarVista().catch(error => estado(error.message, true));
+      recordarVista(event.target.matches("[data-assign]")).catch(error => estado(error.message, true));
     }
   });
   if (config) for (const campo of ["repo", "branch", "token"]) $("sync-" + campo).value = config[campo];
@@ -364,7 +430,15 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   window.addEventListener("focus", () => sincronizar("leer"));
   setInterval(async () => {
     const turno = turnoSincronizacion(new Date());
-    if (!turno || turno === ultimoTurno || Date.now() < intento || !listo() || ocupado) return;
+    if (!listo() || ocupado) return;
+    if (!turno || turno === ultimoTurno) {
+      if (!document.hidden && Date.now() - ultimoSondeo >= 60000) {
+        ultimoSondeo = Date.now();
+        await sincronizar("leer");
+      }
+      return;
+    }
+    if (Date.now() < intento) return;
     intento = Date.now() + 30000;
     if (await sincronizar("auto")) ultimoTurno = turno;
   }, 15000);
