@@ -28,7 +28,7 @@ const responsables = new Map();
 const numero = new Intl.NumberFormat("es-VE", { maximumSignificantDigits: 15 });
 let corte = null;
 let pickingPublicado = null;
-let tab = "resumen";
+let tab = "detalle";
 let ejemplo = false;
 let respaldoEjemplo = null;
 let restaurandoReportes = false;
@@ -109,6 +109,7 @@ function renderFuentes() {
   });
   $("sources").querySelectorAll("[data-map]").forEach(el => el.addEventListener("click", () => abrirMapeo(Number(el.dataset.map))));
   $("sources").querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => quitarArchivo(Number(el.dataset.remove))));
+  renderArchivosCargados(fuentes);
   $("run").disabled = consultandoCorte || restaurandoReportes || fuentesOcupadas.size > 0;
   $("ver-ambos").disabled = $("run").disabled;
   for (const control of document.querySelectorAll('#cut-date, #decimal, input[name="cut-type"]')) {
@@ -219,12 +220,14 @@ function proponer(fuente, hoja, filaCabecera) {
     mobilvendor: camposMobilvendor,
     combos: { fecha: "Fecha de creación", documento: "Factura", codigo: "Artículo", combo: "Combo" }
   }[perfil];
+  const alterno = indiceColumna(datos.headers, perfil === "mobilvendor" ? "CodProdProve" : "alterno")
+    || indiceColumna(datos.headers, "Código alterno");
   const mapeo = Object.fromEntries(keys.map(key => [key, camposOrigen
     ? indiceColumna(datos.headers, camposOrigen[key])
     : fuente.exclusiones && key === "documento" ? sugerirDocumentoExcluido(datos.headers)
     : key === "combo" ? indiceColumna(datos.headers, "Código del combo") : sugerir(datos.headers, key)]));
   const equivalencias = perfil && perfil !== "combos" ? prepararEquivalencias(datos.headers, perfil) : null;
-  return { ...datos, hoja, filaCabecera, mapeo, perfil, equivalencias, combo: "", codigoCombo: "", valoresCombo: [] };
+  return { ...datos, hoja, filaCabecera, mapeo, perfil, equivalencias, alterno, combo: "", codigoCombo: "", valoresCombo: [] };
 }
 
 function detectarCabecera(libro, hoja, fuente) {
@@ -268,7 +271,7 @@ function limpiarEjemplo() {
   mostrarReferencia();
 }
 
-async function abrirArchivo(index, archivo, id, configuracion) {
+async function abrirArchivo(index, archivo, id, configuracion, cargadoEn) {
   const extension = archivo.name.split(".").pop().toLowerCase();
   if (!["csv", "xlsx", "xls"].includes(extension)) throw new Error("Selecciona un archivo .xlsx, .xls o .csv.");
   const data = await archivo.arrayBuffer();
@@ -285,7 +288,7 @@ async function abrirArchivo(index, archivo, id, configuracion) {
   const datos = configuracion
     ? { ...proponer(preparado, configuracion.hoja, configuracion.filaCabecera), ...configuracion }
     : {};
-  return { ...preparado, ...datos, id };
+  return { ...preparado, ...datos, id, archivoLocal: archivo, cargadoEn };
 }
 
 async function cargarArchivo(index, archivo) {
@@ -295,9 +298,10 @@ async function cargarArchivo(index, archivo) {
   renderFuentes();
   try {
     const id = crypto.randomUUID();
-    const fuente = await abrirArchivo(index, archivo, id);
+    const cargadoEn = new Date().toISOString();
+    const fuente = await abrirArchivo(index, archivo, id, undefined, cargadoEn);
     try {
-      await operarReporte(index, "readwrite", almacen => almacen.put({ archivo, id }, index));
+      await operarReporte(index, "readwrite", almacen => almacen.put({ archivo, id, cargadoEn }, index));
     } catch {
       throw new Error("El navegador no permitió guardarlo. El archivo anterior sigue disponible si ya había uno cargado.");
     }
@@ -318,8 +322,8 @@ async function restaurarReportes() {
   const resultados = await Promise.allSettled(tiposFuente.map(async (_, index) => {
     const guardado = await operarReporte(index, "readonly", (_, registro) => registro);
     if (!guardado) return;
-    const { archivo, id, configuracion } = guardado;
-    fuentes[index] = await abrirArchivo(index, archivo, id, configuracion);
+    const { archivo, id, configuracion, cargadoEn } = guardado;
+    fuentes[index] = await abrirArchivo(index, archivo, id, configuracion, cargadoEn);
   }));
   restaurandoReportes = false;
   renderFuentes();
@@ -449,14 +453,19 @@ function invalidar() {
   $("validation-body").className = "empty";
   $("validation-body").innerHTML = drawIcon("table") + "<strong>El corte requiere actualizarse</strong><p>Procesa los reportes con la configuración actual.</p>";
   renderPicking();
+  renderFacturacion();
   $("print-area").replaceChildren();
 }
 
 function presentarCorte(resultado) {
   corte = resultado;
-  tab = "resumen";
+  tab = "detalle";
+  responsables.clear();
+  for (const [linea, nombre] of resultado.encargados ?? []) responsables.set(linea, nombre);
+  reiniciarRevision();
   renderCorte();
   renderPicking();
+  renderFacturacion();
 }
 
 async function consultarCorte(accion) {
@@ -497,10 +506,11 @@ function ejecutar() {
     const resultado = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha,
       decimal: $("decimal").value, mediodia, exclusiones: fuentes[3].libro ? fuentes[3] : null });
     const guardable = !ejemplo && !resultado.incidencias.some(item => item.tipo === "Error");
-    const datos = { ...resultado, tipo, columnasCombo: fuentes[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []),
+    const datos = { ...resultado, tipo, encargados: null, columnasCombo: fuentes[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []),
       usaEquivalencias: fuentes.slice(0, 2).some(fuente => fuente.equivalencias) };
     if (guardable) {
       const registro = { id: crypto.randomUUID(), datos };
+      datos.idLocal = registro.id;
       if (tipo === "mediodia") {
         registro.referencia = {
           ventas: contarRepeticiones([...resultado.validas, ...resultado.marcadas].map(claveVenta)),
@@ -542,8 +552,8 @@ function unirCombos(cortes) {
       }
       return [origen, indices.get(clave)];
     });
-    return corte.combos.map(({ fecha, documento, codigo, combo, unidades, ...datos }) =>
-      ({ fecha, documento, codigo, combo, unidades, ...Object.fromEntries(columnas.map(([origen, destino]) => [destino, datos[origen]])) }));
+    return corte.combos.filter(item => item.unidades > 0).map(({ fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, ...datos }) =>
+      ({ fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, ...Object.fromEntries(columnas.map(([origen, destino]) => [destino, datos[origen]])) }));
   });
   return { combos, columnasCombo };
 }
@@ -552,13 +562,13 @@ function verAmbosCortes() {
   const fecha = $("cut-date").value;
   if (!fechaISO(fecha)) return mensaje("Selecciona la fecha de los cortes.", true);
   return consultarCorte(async () => {
-    const { mediodia, cierre } = await historialCortes(fecha);
+    const { mediodia, cierre, ambos } = await historialCortes(fecha);
     if (!mediodia || !cierre) return mensaje("Publica Mediodía y Cierre del día para esta fecha antes de ver ambos cortes.", true);
     if (cierre.mediodiaId !== mediodia.id) {
       return mensaje("El mediodía cambió después del cierre. Vuelve a publicar el cierre para consultar ambos juntos.", true);
     }
     const cortes = [mediodia.datos, cierre.datos];
-    const validas = cortes.flatMap(item => item.validas);
+    const validas = cortes.flatMap(item => item.validas).filter(item => item.cantidad > 0);
     const incidencias = cortes.flatMap(item => item.incidencias);
     const { combos, columnasCombo } = unirCombos(cortes);
     const totalCombos = combos.some(item => item.unidades === null) || cortes.some(item => item.totalCombos === null)
@@ -567,177 +577,24 @@ function verAmbosCortes() {
       limpiarEjemplo();
       $("cut-date").value = fecha;
     }
-    presentarCorte({ fecha, tipo: "ambos", validas, incidencias, combos, totalCombos, columnasCombo,
+    const revision = llave([mediodia.id, cierre.id]);
+    if (ambos?.revision === revision) {
+      presentarCorte(ambos.datos);
+      location.hash = "#validacion";
+      return;
+    }
+    const encargados = new Map([...(mediodia.datos.encargados ?? []), ...(cierre.datos.encargados ?? [])]);
+    for (const [linea, nombre] of mediodia.datos.encargados ?? []) {
+      const otro = (cierre.datos.encargados ?? []).find(item => item[0] === linea);
+      if (otro && !iguales(otro[1], nombre)) encargados.delete(linea);
+    }
+    const asignados = resumirVentas(validas, []).every(item => encargados.has(llave([item.linea])));
+    presentarCorte({ fecha, tipo: "ambos", revision, validas, incidencias, combos, totalCombos, columnasCombo,
+      encargados: asignados ? [...encargados] : null,
       revisadas: cortes.flatMap(item => item.revisadas), usaEquivalencias: cortes.some(item => item.usaEquivalencias),
       resumen: resumirVentas(validas, incidencias) });
     location.hash = "#validacion";
   });
-}
-
-const columnas = keys => keys.map(key => [key, campos[key][0]]);
-const agregado = columnas(["codigo", "descripcion", "cantidad", "unidad", "empaque", "negocio", "linea", "sublinea"]);
-const detalle = [...columnas(Object.keys(campos)), ["origen", "Origen"], ["fila", "Fila"]];
-const vistaCombos = [["fecha", "Fecha de creación"], ["documento", "Factura"], ["combo", "Combo"], ["codigo", "Artículo"]];
-const incidencias = [["tipo", "Nivel"], ["origen", "Origen"], ["fila", "Fila"], ["documento", "Documento"], ["codigo", "Código"], ["motivo", "Motivo"]];
-
-function tabla(filas, cols, limite = 100) {
-  if (!filas.length) return '<div class="empty"><strong>Sin registros en esta vista</strong></div>';
-  const encabezados = cols.map(([key, title]) => `<th scope="col" ${key === "cantidad" ? 'class="numeric"' : ""}>${escapeHTML(title)}</th>`).join("");
-  const body = filas.slice(0, limite).map(fila => "<tr>" + cols.map(([key]) => key === "cantidad" && typeof fila[key] === "number"
-    ? `<td class="numeric">${numero.format(fila[key])}</td>`
-    : "<td>" + escapeHTML(fila[key]) + "</td>").join("") + "</tr>").join("");
-  return `<div class="table-scroll"><table><thead><tr>${encabezados}</tr></thead><tbody>${body}</tbody></table></div>` +
-    (filas.length > limite ? `<p class="table-note">Se muestran ${numero.format(limite)} de ${numero.format(filas.length)} filas. El Excel contiene todas.</p>` : "");
-}
-
-function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
-  const productos = new Set(validas.map(item => llave([item.codigo])));
-  const negocios = new Set(validas.map(item => canon(item.negocio)).filter(Boolean));
-  const claveDocumento = item => llave([item.origen, item.documento]);
-  const documentosIncluidos = new Set(validas.map(claveDocumento));
-  const facturasExcluidas = new Set(revisadas.filter(item => item.documento).map(claveDocumento));
-  for (const documento of documentosIncluidos) facturasExcluidas.delete(documento);
-  return [
-    [productos.size, "Productos únicos", "Códigos distintos del detalle del corte."],
-    [negocios.size, "Unidades de negocio", "Unidades de negocio identificadas en el detalle del corte."],
-    [totalCombos, tipo === "ambos" ? "Total de combos de ambos cortes" : "Total de combos del archivo", totalCombos === null
-      ? "No se pudo leer la columna Cantidad de ReporteDeCombos."
-      : tipo === "ambos" ? "Suma de los combos de ambos cortes de la fecha seleccionada."
-      : tipo === "cierre" ? "Suma de Cantidad del archivo después de excluir los registros de mediodía."
-      : "Suma de la columna Cantidad del archivo ReporteDeCombos completo."],
-    [facturasExcluidas.size, "Facturas excluidas", "Documentos del día sin registros en el detalle del corte."]
-  ];
-}
-
-function renderCorte() {
-  const vistas = {
-    resumen: ["Por producto", corte.resumen, agregado],
-    detalle: ["Detalle", corte.validas, detalle],
-    combos: ["Combos", corte.combos, vistaCombos],
-    incidencias: ["Incidencias", corte.incidencias, incidencias]
-  };
-  const columnasCombo = corte.columnasCombo;
-  const columnasDetalle = corte.usaEquivalencias
-    ? [...columnasDinamica.map(campo => [campo, campo]), ["origen", "Origen"], ["fila", "Fila"]]
-    : detalle;
-  const filasDetalle = corte.validas.map(item => {
-    const basico = Object.fromEntries(Object.entries(camposDinamica).map(([comun, columna]) => [columna, item[comun]]));
-    return { ...basico, ...item.equivalencias, origen: item.origen, fila: item.fila };
-  });
-  const errores = corte.incidencias.filter(item => item.tipo === "Error").length;
-  const stats = indicadoresCorte(corte);
-  const el = $("validation-body");
-  el.className = "";
-  el.innerHTML = `
-    <p class="turno-resumen"><strong>${nombresCorte[corte.tipo]}</strong> · ${escapeHTML(corte.fecha)}</p>
-    ${corte.ventasPorLista || corte.combosPorLista ? `<p class="notice">Excluidas por lista: ${numero.format(corte.ventasPorLista)} líneas de venta y ${numero.format(corte.combosPorLista)} filas de combos.</p>` : ""}
-    ${corte.tipo === "cierre" ? `<p class="notice">Excluidas del mediodía: ${numero.format(corte.ventasExcluidas)} líneas de venta y ${numero.format(corte.combosExcluidos)} filas de combos.</p>` : ""}
-    <div class="stats">${stats.map(([total, label, descripcion]) => `<div class="stat" title="${descripcion}"><b>${total === null ? "—" : numero.format(total)}</b><span>${label}</span></div>`).join("")}</div>
-    ${errores ? '<div class="notice error">Corrige los errores del corte antes de descargar o imprimir.</div>' : ""}
-    ${!corte.revisadas.length ? '<div class="notice">No se encontraron ventas en la fecha seleccionada.</div>' : ""}
-    <div class="result-bar"><div class="tabs" role="group" aria-label="Vista del corte">
-      ${Object.entries(vistas).map(([key, [titulo]]) => `<button data-tab="${key}" aria-pressed="${key === tab}">${titulo}</button>`).join("")}
-    </div><div class="actions">
-      <button id="export-main" class="button secondary" ${errores || !corte.revisadas.length ? "disabled" : ""}>Excel del corte</button>
-      <button id="export-combos" class="button secondary" ${errores || !corte.combos.length ? "disabled" : ""}>Excel de combos</button>
-    </div></div>` + tabla(vistas[tab][1], vistas[tab][2]);
-  el.querySelectorAll("[data-tab]").forEach(item => item.addEventListener("click", () => {
-    tab = item.dataset.tab;
-    renderCorte();
-    el.querySelector('[data-tab="' + tab + '"]').focus();
-  }));
-  $("export-main").addEventListener("click", () => exportar("corte", [
-    ["Por producto", corte.resumen, [...agregado, ["encargado", "Encargado"], ["registros", "Filas de venta"]]],
-    ["Detalle sin combos", columnasDetalle === detalle ? corte.validas : filasDetalle, columnasDetalle],
-    ["Incidencias", corte.incidencias, incidencias]
-  ]));
-  $("export-combos").addEventListener("click", () => exportar("ventas-combos", [["Ventas de combos", corte.combos, columnasCombo]]));
-}
-
-function exportar(nombre, hojas) {
-  const wb = XLSX.utils.book_new();
-  for (const [titulo, filas, cols] of hojas) {
-    const datos = filas.map(fila => cols.map(([key]) => key === "encargado" ? responsables.get(llave([fila.linea])) ?? "" : fila[key] ?? null));
-    const ws = XLSX.utils.aoa_to_sheet([cols.map(([, title]) => title), ...datos]);
-    ws["!cols"] = cols.map(([key, title]) => ({ wch: key === "descripcion" || key === "motivo" ? 44 : Math.max(13, title.length + 2) }));
-    ws["!autofilter"] = { ref: ws["!ref"] };
-    XLSX.utils.book_append_sheet(wb, ws, titulo);
-  }
-  XLSX.writeFile(wb, nombre + "-" + corte.fecha + "-" + corte.tipo + ".xlsx");
-}
-
-function lineasDelCorte(productos) {
-  const grupos = new Map();
-  for (const item of productos) {
-    const key = llave([item.linea]);
-    const grupo = grupos.get(key) ?? { key, linea: item.linea, productos: [] };
-    grupo.productos.push(item);
-    grupos.set(key, grupo);
-  }
-  return [...grupos.values()];
-}
-
-function renderPicking() {
-  const publicado = !corte && pickingPublicado;
-  const activo = corte ?? pickingPublicado;
-  const lineas = lineasDelCorte(activo?.resumen ?? []);
-  const asignaciones = publicado ? new Map(publicado.encargados.map(([linea, nombre]) => [llave([linea]), nombre])) : responsables;
-  const el = $("picking-body");
-  if (!lineas.length) {
-    el.className = "empty";
-    el.innerHTML = activo
-      ? drawIcon("box") + "<strong>Sin productos para separar</strong><p>El corte no contiene cantidades válidas fuera de combos.</p>"
-      : drawIcon("box") + "<strong>Sin líneas para asignar</strong><p>Procesa un corte para preparar las hojas de picking.</p>";
-    return;
-  }
-  el.className = "";
-  el.innerHTML = `
-    ${publicado ? `<p class="message published-picking">Corte publicado del <strong>${escapeHTML(activo.fecha)}</strong></p>
-      ${tabla(activo.resumen, agregado, Infinity)}` : ""}
-    <div class="assign-grid">${lineas.map(({ key, linea, productos }, i) => `<label class="assignment">
-      <strong>${escapeHTML(linea)}</strong><span>${productos.length} grupos de producto</span>
-      <input type="text" data-assign="${i}" aria-label="Encargado de ${escapeHTML(linea)}" placeholder="${publicado ? "Pendiente de asignar" : "Nombre del encargado"}" value="${escapeHTML(asignaciones.get(key))}" ${publicado ? "readonly" : ""}>
-    </label>`).join("")}</div>
-    <div class="picking-bar"><label>Encargado a imprimir<select id="print-filter" aria-label="Encargado a imprimir"></select></label><button id="print" class="button primary">${drawIcon("clipboard")} Imprimir picking</button></div>
-    <p id="print-note" class="table-note" role="status"></p>`;
-  const grupos = () => {
-    const equipos = new Map();
-    for (const linea of lineas) {
-      const nombre = limpio(asignaciones.get(linea.key));
-      if (!nombre) continue;
-      const key = llave([nombre]);
-      const equipo = equipos.get(key) ?? { nombre, lineas: [] };
-      equipo.lineas.push(linea);
-      equipos.set(key, equipo);
-    }
-    return equipos;
-  };
-  function actualizarFiltro() {
-    const filtro = $("print-filter");
-    const seleccion = filtro.value;
-    const equipos = grupos();
-    const falta = lineas.filter(({ key }) => !limpio(asignaciones.get(key))).length;
-    const errores = (corte?.incidencias ?? []).some(item => item.tipo === "Error");
-    filtro.innerHTML = '<option value="">Todos los encargados</option>' + [...equipos].map(([key, { nombre }]) => `<option value="${escapeHTML(key)}">${escapeHTML(nombre)}</option>`).join("");
-    if (equipos.has(seleccion)) filtro.value = seleccion;
-    $("print").disabled = errores || falta > 0;
-    $("print-note").textContent = errores ? "Corrige las incidencias marcadas como error." : falta ? "Líneas pendientes de asignar: " + falta + "." : "";
-  }
-  if (!publicado) el.querySelectorAll("[data-assign]").forEach(item => item.addEventListener("input", () => {
-    responsables.set(lineas[Number(item.dataset.assign)].key, item.value.trim());
-    actualizarFiltro();
-  }));
-  function prepararImpresion() {
-    const filtro = $("print-filter").value;
-    const gruposPrint = [...grupos()].filter(([key]) => !filtro || key === filtro).map(([, equipo]) => equipo);
-    const columnasPicking = [...columnas(["codigo", "descripcion", "unidad", "empaque", "cantidad"]), ["separado", "Separado"]];
-    $("print-area").innerHTML = gruposPrint.map(({ nombre, lineas: lineasEquipo }) => `<section class="print-sheet">
-      <h1>Hoja de picking</h1><p>Fecha del corte <b>${escapeHTML(activo.fecha)}</b>${activo.tipo ? " · " + nombresCorte[activo.tipo] : ""} · Encargado <b>${escapeHTML(nombre)}</b>${ejemplo ? " · Ejemplo" : ""}</p>
-      ${lineasEquipo.map(({ linea, productos }) => "<h2>" + escapeHTML(linea) + "</h2>" + tabla(productos, columnasPicking, Infinity)).join("")}
-      <p class="signature">Revisado por __________________________</p></section>`).join("");
-  }
-  $("print").addEventListener("click", () => { prepararImpresion(); window.print(); });
-  actualizarFiltro();
 }
 
 function demoLibro(rows) {
@@ -770,9 +627,9 @@ function cargarEjemplo() {
       venta("F-502", "00550", "Pasta corta 500 g", 20, "Bolsa", "Alimentos", "Pastas"),
       venta("F-503", "00730", "Agua mineral 600 ml", 48, "Botella", "Bebidas", "Agua"),
       venta("F-504", "00730", "Agua mineral 600 ml", 6, "Botella", "Bebidas", "Agua", "COMBO", "CB-22")],
-    [["Fecha de creación", "Factura", "Artículo", "Combo", "Cantidad", "Cantidad de artículo"],
-      [fecha, "NE-104", "00120", "CB-10", 2, 2], [fecha, "NE-104", "00440", "CB-10", null, 3],
-      [fecha, "F-504", "00730", "CB-22", 1, 6]]
+    [["Fecha de creación", "Factura", "Artículo", "Combo", "Cantidad", "Cantidad de artículo", "Tipo de combo"],
+      [fecha, "NE-104", "00120", "CB-10", 2, 2, "Bebida con galletas"], [fecha, "NE-104", "00440", "CB-10", null, 3, "Bebida con galletas"],
+      [fecha, "F-504", "00730", "CB-22", 1, 6, "Paquete de agua"]]
   ];
   responsables.clear();
   fuentes[3] = tiposFuente[3];
@@ -794,7 +651,7 @@ for (const control of document.querySelectorAll('input[name="cut-type"]')) {
 }
 $("decimal").addEventListener("change", invalidar);
 $("run").addEventListener("click", async () => {
-  if (await ejecutar()) location.hash = "#validacion";
+  if (await ejecutar()) location.hash = "#picking";
 });
 $("ver-ambos").addEventListener("click", verAmbosCortes);
 $("demo").addEventListener("click", cargarEjemplo);
@@ -822,3 +679,4 @@ $("cut-close").checked = false;
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 restaurarReportes();
+renderFacturacion();

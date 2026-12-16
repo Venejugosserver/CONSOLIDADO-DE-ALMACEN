@@ -4,12 +4,13 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#132d27">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=7">
+<link rel="stylesheet" href="./styles.css?v=8">
 <script defer src="./vendor/xlsx.full.min.js"></script>
-<script defer src="./engine.js?v=7"></script>
-<script defer src="./reportes.js?v=7"></script>
-<script defer src="./app.js?v=7"></script>
-<script defer src="./admin.js?v=3"></script>
+<script defer src="./engine.js?v=8"></script>
+<script defer src="./reportes.js?v=8"></script>
+<script defer src="./vistas.js?v=8"></script>
+<script defer src="./app.js?v=8"></script>
+<script defer src="./admin.js?v=8"></script>
 </head>
 <body>
 <div class="layout">
@@ -19,6 +20,7 @@
       <a class="active" href="#inicio" aria-current="page"><span data-icon="grid"></span> Carga de Datos</a>
       <a href="#validacion"><span data-icon="check"></span> Validación</a>
       <a href="#picking"><span data-icon="clipboard"></span> Picking por línea</a>
+      <a href="#facturacion"><span data-icon="table"></span> Reporte Facturación</a>
       <a id="admin-link" href="#administracion"><span data-icon="lock"></span> Administración</a>
     </nav>
     <div class="sidebar-note"><span data-icon="lock"></span><div><b>Procesamiento local</b><small>Los archivos se leen en este equipo.</small></div></div>
@@ -31,6 +33,7 @@
         <button id="demo" class="button secondary"><span data-icon="flask"></span> Probar con datos de ejemplo</button>
       </div>
       <div class="source-grid" id="sources"></div>
+      <section id="archivos-cargados" class="archivo-resumen" aria-labelledby="archivos-titulo" hidden></section>
       <div class="settings">
         <label>Fecha del corte<input type="date" id="cut-date" required></label>
         <fieldset class="turno-corte">
@@ -54,6 +57,10 @@
     <section class="panel" id="picking" aria-labelledby="picking-titulo" hidden>
       <div class="panel-head"><div class="heading-icon" data-icon="clipboard"></div><div><h2 id="picking-titulo">Picking por línea</h2><p>Asigna un encargado a cada línea e imprime las cantidades a separar.</p></div></div>
       <div id="picking-body" class="empty"><span data-icon="box"></span><strong>Sin líneas para asignar</strong><p>Procesa un corte para preparar las hojas de picking.</p></div>
+    </section>
+    <section class="panel" id="facturacion" aria-labelledby="facturacion-titulo" hidden>
+      <div class="panel-head"><div class="heading-icon" data-icon="table"></div><div><h2 id="facturacion-titulo">Reporte Facturación</h2><p>Documentos incluidos en el corte.</p></div></div>
+      <div id="facturacion-body"></div>
     </section>
     <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
       <div class="panel-head">
@@ -86,7 +93,18 @@
     </section>
   </main>
 </div>
+<style id="print-page-style" media="print"></style>
 <div id="print-area"></div>
+<dialog id="aviso-modal" aria-labelledby="aviso-titulo">
+  <form method="dialog">
+    <div class="dialog-head"><div><h2 id="aviso-titulo"></h2><p id="aviso-texto"></p></div></div>
+    <div id="aviso-contenido"></div>
+    <div class="dialog-footer acciones-modal">
+      <button class="button secondary" id="aviso-cancelar" value="cancelar" hidden>Cancelar</button>
+      <button class="button primary" value="aceptar">Aceptar</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="mapping"><form method="dialog"><div class="dialog-head"><div><h2 id="map-title">Configurar columnas</h2><p>Relaciona los encabezados del archivo con los campos del corte.</p></div><button class="icon-button" value="cancel" aria-label="Cerrar">×</button></div></form><div id="map-content"></div></dialog>
 </body>
 </html>

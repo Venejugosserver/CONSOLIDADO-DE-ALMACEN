@@ -121,8 +121,8 @@ function datosEquivalentes(fuente, fila, fecha, cantidad, decimal, libros) {
 function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosExcluidos) {
   const filas = [];
   const incidencias = [];
-  const indiceCantidad = indiceColumna(fuente.headers, "Cantidad");
-  // El reporte repite el encabezado Cantidad para las unidades del artículo.
+  const oficial = fuente.perfil === "combos" && fuente.headers.length >= 11;
+  const indiceCantidad = oficial ? "10" : indiceColumna(fuente.headers, "Cantidad");
   const indiceArticulo = fuente.headers.findIndex((nombre, i) =>
     canon(nombre) === "cantidad de articulo" ||
     canon(nombre) === "cantidad_1" || (canon(nombre) === "cantidad" && i > Number(indiceCantidad)));
@@ -131,37 +131,51 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
   let excluidosPorLista = 0;
   for (const fila of fuente.filas) {
     const cantidad = valor(fila, indiceCantidad);
+    const unidades = cantidadNumerica(cantidad, decimal);
     const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
     const documento = limpio(valor(fila, fuente.mapeo.documento, true));
-    if (dia === fecha && documentosExcluidos.has(normalizarDocumento(documento))) {
-      excluidosPorLista++;
-      continue;
-    }
     const codigo = limpio(valor(fila, fuente.mapeo.codigo, true));
-    const combo = limpio(valor(fila, fuente.mapeo.combo, true));
+    const combo = limpio(valor(fila, oficial ? "8" : fuente.mapeo.combo, true));
+    const descripcion = limpio(valor(fila, oficial ? "9" : indiceColumna(fuente.headers, "Tipo de combo"), true));
+    const negocio = oficial ? limpio(valor(fila, "23", true)) : "";
+    const linea = oficial ? limpio(valor(fila, "19", true)) : "";
+    const incidencia = motivo => incidencias.push({ tipo: "Aviso", origen: fuente.nombre, fila: fila.numero,
+      documento, codigo, descripcion, negocio, linea, cantidad: unidades ?? cantidad, motivo, excluido: true });
     const cantidadArticulo = valor(fila, indiceArticulo < 0 ? "" : String(indiceArticulo));
-    const claveCorte = llave([documento, combo, codigo,
-      cantidadNumerica(cantidad, decimal) ?? cantidad, cantidadNumerica(cantidadArticulo, decimal) ?? cantidadArticulo]);
-    if (dia === fecha && yaProcesada(combosMediodia, claveCorte)) {
-      excluidos++;
-      continue;
-    }
-    const unidades = limpio(cantidad) ? cantidadNumerica(cantidad, decimal) : 0;
-    if (totalCombos !== null) {
-      totalCombos = unidades === null ? null : totalCombos + unidades;
-    }
+    const claveCorte = llave([documento, combo, codigo, unidades ?? cantidad,
+      cantidadNumerica(cantidadArticulo, decimal) ?? cantidadArticulo]);
+    // La tarjeta del archivo suma K. Las vistas y exportaciones usan únicamente las líneas del corte.
+    if (totalCombos !== null && unidades !== null) totalCombos += unidades;
     if (!dia) {
-      incidencias.push({ tipo: "Aviso", origen: "ReporteDeCombos", fila: fila.numero, documento, codigo, motivo: "Fecha de creación inválida en ReporteDeCombos." });
+      incidencia("Fecha de creación inválida en ReporteDeCombos.");
       continue;
     }
     if (dia !== fecha) continue;
+    if (!(unidades > 0)) {
+      incidencia("Cantidad de combo vacía, sin número, cero o negativa.");
+      continue;
+    }
+    const excluidoPorLista = documentosExcluidos.has(normalizarDocumento(documento));
+    const procesadoMediodia = yaProcesada(combosMediodia, claveCorte);
+    if (procesadoMediodia && !excluidoPorLista) {
+      excluidos++;
+      incidencia("Combo ya procesado al mediodía.");
+      continue;
+    }
     const datos = Object.fromEntries(fuente.headers.flatMap((header, i) => {
       if (!header) return [];
       const celda = fila.celdas[i];
       const id = /^(?:factura|datos|c[oó]digo|identificaci[oó]n|combo$|art[ií]culo$)/iu.test(header);
       return [["col" + i, id && celda?.t === "n" ? celda.w ?? celda.v : celda?.v]];
     }));
-    filas.push({ ...datos, fecha: dia, documento, codigo, combo, fila: fila.numero, claveCorte, unidades });
+    const registro = { ...datos, fecha: dia, documento, codigo, combo, descripcion, negocio, linea, fila: fila.numero, claveCorte, unidades };
+    if (excluidoPorLista) {
+      excluidosPorLista++;
+      incidencias.push({ ...registro, origen: fuente.nombre, tipo: "Aviso", cantidad: unidades,
+        motivo: "Factura en el archivo de exclusiones.", tipoRegistro: "combo", excluido: true, reintegrable: !procesadoMediodia });
+    } else {
+      filas.push(registro);
+    }
   }
   return { filas, incidencias, totalCombos, excluidos, excluidosPorLista };
 }

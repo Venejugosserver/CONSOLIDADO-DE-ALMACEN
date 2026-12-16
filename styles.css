@@ -81,3 +81,45 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 @media (min-width: 1101px) {
   .source-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+.source-card.loaded {
+  color: #fff;
+  background: var(--dark);
+  border-color: #507a67;
+}
+.source-card.loaded .source-title p,
+.source-card.loaded .file-name { color: #d6eee2; }
+.source-card.loaded .file-button,
+.source-card.loaded .text-button { background: #eef8f1; color: #214d39; }
+.source-card.loaded .file-button:hover,
+.source-card.loaded .text-button:hover { background: #cfe8d9; }
+.archivo-resumen { margin-top: 18px; }
+.archivo-resumen h3 { font-size: 14px; }
+.archivo-resumen ul { display: grid; gap: 7px; padding: 0; margin: 8px 0 0; list-style: none; }
+.archivo-resumen li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 9px; padding: 9px 11px; background: #f5faf7; border: 1px solid var(--border); border-radius: 8px;
+}
+.archivo-resumen strong { overflow-wrap: anywhere; }
+.archivo-resumen small { display: block; margin-top: 4px; color: var(--muted); }
+.archivo-resumen .button { min-height: 34px; padding: 7px 9px; }
+.revision-bar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.revision-bar label { display: grid; gap: 5px; min-width: min(100%, 245px); }
+.unidad-destacada { font-weight: 750; }
+.controles-impresion { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 15px; }
+.acciones-modal { gap: 8px; }
+#aviso-contenido:not(:empty) { margin-bottom: 15px; }
+
+@media print {
+  .tabla-impresion { max-height: none; overflow: visible; border: 0; border-radius: 0; }
+  .tabla-impresion table { table-layout: fixed; width: 100%; font-size: 8.5pt; }
+  .print-sheet .tabla-impresion th,
+  .print-sheet .tabla-impresion td { overflow-wrap: anywhere; padding: 4px; }
+}
+
+@media print {
+  .print-sheet .tabla-impresion th { overflow-wrap: normal; }
+}
+
+.requiere-guardado { cursor: pointer; }
+.requiere-guardado button:disabled { pointer-events: none; }

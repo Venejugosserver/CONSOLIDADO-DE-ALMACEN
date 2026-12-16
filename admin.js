@@ -4,7 +4,7 @@
   const claveConfiguracion = "almacen.github.v1";
   const archivoPublicado = "datos/picking.json";
   const archivosSitio = [
-    "index.html", "styles.css", "engine.js", "reportes.js", "app.js", "admin.js",
+    "index.html", "styles.css", "engine.js", "reportes.js", "app.js", "admin.js", "vistas.js",
     "vendor/xlsx.full.min.js", "vendor/LICENSE"
   ];
   const camposGitHub = ["repo", "branch", "folder", "token"];
@@ -197,7 +197,7 @@
       const datos = await respuesta.json();
       const productosValidos = Array.isArray(datos?.resumen) && datos.resumen.length && datos.resumen.every(item =>
         item && Number.isFinite(item.cantidad) && item.cantidad > 0 &&
-        agregado.every(([campo]) => campo === "cantidad" || typeof item[campo] === "string"));
+        columnasPicking.every(([campo]) => campo === "cantidad" || typeof item[campo] === "string"));
       const encargadosValidos = Array.isArray(datos?.encargados) && datos.encargados.every(par =>
         Array.isArray(par) && par.length === 2 && par.every(valor => typeof valor === "string"));
       if (datos?.version === 1 && fechaISO(datos.fecha) === datos.fecha && productosValidos && encargadosValidos) {

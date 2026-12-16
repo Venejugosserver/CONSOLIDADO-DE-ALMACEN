@@ -63,7 +63,7 @@ function valor(fila, indice, mostrar = false) {
   return (mostrar ? celda?.w ?? celda?.v : celda?.v) ?? "";
 }
 
-const claveVenta = fila => llave([fila.origen, fila.documento, fila.codigo, fila.unidad, fila.empaque, fila.cantidad]);
+const claveVenta = fila => llave([fila.origen, fila.documento, fila.codigo || fila.alterno, fila.unidad, fila.empaque, fila.cantidad]);
 
 function contarRepeticiones(claves) {
   const conteo = new Map();
@@ -114,38 +114,47 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
     for (const fila of fuente.filas) {
       const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
       const registro = Object.fromEntries(Object.keys(campos).map(key => [key, limpio(valor(fila, fuente.mapeo[key], true))]));
-      Object.assign(registro, { fecha: dia, origen: fuente.nombre, fila: fila.numero });
-      const incidencia = (tipo, motivo) => incidencias.push({ ...registro, tipo, motivo });
+      Object.assign(registro, { fecha: dia, origen: fuente.nombre, fila: fila.numero, alterno: limpio(valor(fila, fuente.alterno, true)) });
+      const incidencia = (tipo, motivo, excluido = false, reintegrable = false) =>
+        incidencias.push({ ...registro, tipo, motivo, excluido, reintegrable });
       if (!dia) {
-        incidencia("Error", "Fecha inválida. Revisa el formato o la fila de encabezados.");
+        incidencia("Error", "Fecha inválida. Revisa el reporte de origen.", true);
         continue;
       }
       if (dia !== fecha) continue;
       revisadas.push(registro);
-      if (lista.documentos.has(normalizarDocumento(registro.documento))) {
-        ventasPorLista++;
+      const cantidadOriginal = valor(fila, fuente.mapeo.cantidad);
+      const cantidad = cantidadNumerica(cantidadOriginal, decimal);
+      if (!limpio(cantidadOriginal) || (cantidad !== null && cantidad <= 0)) {
+        incidencia("Aviso", "Cantidad vacía, cero o negativa.", true);
         continue;
       }
-      const cantidad = cantidadNumerica(valor(fila, fuente.mapeo.cantidad), decimal);
-      if (cantidad === null || ["documento", "codigo", "descripcion", "unidad"].some(key => !registro[key])) {
-        incidencia("Error", "Falta documento, código, descripción o unidad, o la cantidad es inválida.");
+      if (cantidad === null || ["documento", "descripcion", "unidad"].some(key => !registro[key]) || !(registro.codigo || registro.alterno)) {
+        incidencia("Error", "Falta documento, código, descripción o unidad, o la cantidad es inválida.", true);
         continue;
       }
       registro.cantidad = cantidad;
-      if (yaProcesada(ventasMediodia, claveVenta(registro))) {
-        ventasExcluidas++;
+      if (fuente.perfil) registro.equivalencias = datosEquivalentes(fuente, fila, dia, cantidad, decimal, libros);
+      registro.alterno = registro.equivalencias?.alterno || registro.alterno;
+      const procesadaMediodia = yaProcesada(ventasMediodia, claveVenta(registro));
+      if (lista.documentos.has(normalizarDocumento(registro.documento))) {
+        ventasPorLista++;
+        incidencia("Aviso", "Factura en el archivo de exclusiones.", true, !procesadaMediodia);
         continue;
       }
-      if (fuente.perfil) registro.equivalencias = datosEquivalentes(fuente, fila, dia, cantidad, decimal, libros);
+      if (procesadaMediodia) {
+        ventasExcluidas++;
+        incidencia("Aviso", "Línea ya procesada al mediodía.", true);
+        continue;
+      }
       const marca = limpio(valor(fila, fuente.combo, true));
       const marcada = fuente.perfil === "mobilvendor" && /^COMBO_/i.test(limpio(registro.equivalencias.desactivar));
       if (marcada || (fuente.valoresCombo ?? []).some(value => iguales(value, marca))) {
         marcadas.push(registro);
+        incidencia("Aviso", "Venta incluida en el reporte de combos.", true);
         continue;
       }
       if (cantidad > 0 && !registro.linea) incidencia("Aviso", "Producto sin línea. Se agrupa en Sin línea para asignación.");
-      if (cantidad < 0) incidencia("Aviso", "Devolución conservada en el detalle y omitida del picking.");
-      if (cantidad === 0) incidencia("Aviso", "Cantidad cero omitida de las hojas de picking.");
       const firma = llave([registro.documento, registro.rif, registro.codigo, registro.cantidad, registro.unidad, registro.empaque]);
       const previas = duplicados.get(firma) ?? new Set();
       if (previas.size && !previas.has(fuente.nombre)) incidencia("Aviso", "Posible duplicado entre sistemas. Se conserva para revisión.");
@@ -159,11 +168,18 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
     ventasExcluidas, combosExcluidos, ventasPorLista, combosPorLista };
 }
 
+const ordenTexto = new Intl.Collator("es", { numeric: true, sensitivity: "base" }).compare;
+const ordenProducto = (a, b) => ordenTexto(a.negocio ?? "", b.negocio ?? "") ||
+  ordenTexto(a.linea ?? "", b.linea ?? "") || ordenTexto(a.codigo ?? "", b.codigo ?? "");
+
+const codigoVisible = registro => registro.codigo || registro.alterno || registro.equivalencias?.alterno || "";
+
 function resumirVentas(validas, incidencias) {
   const grupos = new Map();
   for (const registro of validas) {
-    if (registro.cantidad <= 0) continue;
-    const { codigo, descripcion, unidad, empaque, negocio, sublinea, cantidad } = registro;
+    if (!(registro.cantidad > 0)) continue;
+    const codigo = codigoVisible(registro);
+    const { descripcion, unidad, empaque, negocio, sublinea, cantidad } = registro;
     const linea = registro.linea || "Sin línea";
     const clave = llave([codigo, unidad, empaque, negocio, linea, sublinea]);
     const grupo = grupos.get(clave) ?? { codigo, descripcion, unidad, empaque, negocio, linea, sublinea, cantidad: 0, registros: 0 };
@@ -174,7 +190,7 @@ function resumirVentas(validas, incidencias) {
     grupo.registros++;
     grupos.set(clave, grupo);
   }
-  return [...grupos.values()].sort((a, b) => a.linea.localeCompare(b.linea, "es") || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
+  return [...grupos.values()].sort(ordenProducto);
 }
 
 if (typeof module !== "undefined") module.exports = { campos, fechaISO, cantidadNumerica, sugerir, procesarCorte };
