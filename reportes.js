@@ -118,7 +118,7 @@ function datosEquivalentes(fuente, fila, fecha, cantidad, decimal, libros) {
   };
 }
 
-function leerCombos(fuente, fecha, decimal, libros, combosMediodia) {
+function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosExcluidos) {
   const filas = [];
   const incidencias = [];
   const indiceCantidad = indiceColumna(fuente.headers, "Cantidad");
@@ -128,10 +128,15 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia) {
     canon(nombre) === "cantidad_1" || (canon(nombre) === "cantidad" && i > Number(indiceCantidad)));
   let totalCombos = indiceCantidad === "" ? null : 0;
   let excluidos = 0;
+  let excluidosPorLista = 0;
   for (const fila of fuente.filas) {
     const cantidad = valor(fila, indiceCantidad);
     const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
     const documento = limpio(valor(fila, fuente.mapeo.documento, true));
+    if (dia === fecha && documentosExcluidos.has(normalizarDocumento(documento))) {
+      excluidosPorLista++;
+      continue;
+    }
     const codigo = limpio(valor(fila, fuente.mapeo.codigo, true));
     const combo = limpio(valor(fila, fuente.mapeo.combo, true));
     const cantidadArticulo = valor(fila, indiceArticulo < 0 ? "" : String(indiceArticulo));
@@ -141,8 +146,8 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia) {
       excluidos++;
       continue;
     }
-    if (totalCombos !== null && limpio(cantidad)) {
-      const unidades = cantidadNumerica(cantidad, decimal);
+    const unidades = limpio(cantidad) ? cantidadNumerica(cantidad, decimal) : 0;
+    if (totalCombos !== null) {
       totalCombos = unidades === null ? null : totalCombos + unidades;
     }
     if (!dia) {
@@ -156,9 +161,9 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia) {
       const id = /^(?:factura|datos|c[oó]digo|identificaci[oó]n|combo$|art[ií]culo$)/iu.test(header);
       return [["col" + i, id && celda?.t === "n" ? celda.w ?? celda.v : celda?.v]];
     }));
-    filas.push({ ...datos, fecha: dia, documento, codigo, combo, fila: fila.numero, claveCorte });
+    filas.push({ ...datos, fecha: dia, documento, codigo, combo, fila: fila.numero, claveCorte, unidades });
   }
-  return { filas, incidencias, totalCombos, excluidos };
+  return { filas, incidencias, totalCombos, excluidos, excluidosPorLista };
 }
 
 if (typeof module !== "undefined") module.exports = { rutaSinDia, semanaISO };

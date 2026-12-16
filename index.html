@@ -4,11 +4,11 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#132d27">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=5">
+<link rel="stylesheet" href="./styles.css?v=7">
 <script defer src="./vendor/xlsx.full.min.js"></script>
-<script defer src="./engine.js?v=5"></script>
-<script defer src="./reportes.js?v=5"></script>
-<script defer src="./app.js?v=6"></script>
+<script defer src="./engine.js?v=7"></script>
+<script defer src="./reportes.js?v=7"></script>
+<script defer src="./app.js?v=7"></script>
 <script defer src="./admin.js?v=3"></script>
 </head>
 <body>
@@ -40,6 +40,7 @@
             <label><input id="cut-close" type="radio" name="cut-type" value="cierre" required> Cierre del día</label>
           </div>
         </fieldset>
+        <button id="ver-ambos" class="button secondary" type="button">Ver ambos cortes</button>
         <label>Decimales en cantidades de texto<select id="decimal"><option value=",">Coma (1.234,50)</option><option value=".">Punto (1,234.50)</option></select></label>
         <button id="run" class="button primary"><span data-icon="check"></span> Publicar corte</button>
       </div>

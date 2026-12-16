@@ -77,3 +77,7 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
   accent-color: var(--green);
 }
 .turno-resumen { margin-bottom: 12px; color: var(--muted); }
+
+@media (min-width: 1101px) {
+  .source-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

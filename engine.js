@@ -79,11 +79,32 @@ function yaProcesada(conteo, clave) {
   return true;
 }
 
-function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia }, libros = globalThis.XLSX) {
+const normalizarDocumento = value => limpio(value).toUpperCase().replace(/^0+(?=\d+$)/, "");
+
+function leerExclusiones(fuente, fecha, libros) {
+  const documentos = new Set();
+  const incidencias = [];
+  for (const fila of fuente?.filas ?? []) {
+    const documento = limpio(valor(fila, fuente.mapeo.documento, true));
+    const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
+    if (!dia || !documento) {
+      incidencias.push({ tipo: "Error", origen: fuente.nombre, fila: fila.numero, documento,
+        motivo: "La lista de exclusiones requiere una fecha válida y un número de documento." });
+    } else if (dia === fecha) {
+      documentos.add(normalizarDocumento(documento));
+    }
+  }
+  return { documentos, incidencias };
+}
+
+function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusiones }, libros = globalThis.XLSX) {
   const ventasMediodia = new Map(mediodia?.ventas);
   const combosMediodia = new Map(mediodia?.combos);
-  const { filas: combos, incidencias, totalCombos, excluidos: combosExcluidos } =
-    leerCombos(catalogo, fecha, decimal, libros, combosMediodia);
+  const lista = leerExclusiones(exclusiones, fecha, libros);
+  const { filas: combos, incidencias, totalCombos, excluidos: combosExcluidos, excluidosPorLista: combosPorLista } =
+    leerCombos(catalogo, fecha, decimal, libros, combosMediodia, lista.documentos);
+  incidencias.push(...lista.incidencias);
+  let ventasPorLista = 0;
   let ventasExcluidas = 0;
   const validas = [];
   const marcadas = [];
@@ -101,6 +122,10 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia }, libros =
       }
       if (dia !== fecha) continue;
       revisadas.push(registro);
+      if (lista.documentos.has(normalizarDocumento(registro.documento))) {
+        ventasPorLista++;
+        continue;
+      }
       const cantidad = cantidadNumerica(valor(fila, fuente.mapeo.cantidad), decimal);
       if (cantidad === null || ["documento", "codigo", "descripcion", "unidad"].some(key => !registro[key])) {
         incidencia("Error", "Falta documento, código, descripción o unidad, o la cantidad es inválida.");
@@ -129,6 +154,12 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia }, libros =
       validas.push(registro);
     }
   }
+  const resumen = resumirVentas(validas, incidencias);
+  return { validas, combos, totalCombos, marcadas, incidencias, resumen, revisadas, fecha,
+    ventasExcluidas, combosExcluidos, ventasPorLista, combosPorLista };
+}
+
+function resumirVentas(validas, incidencias) {
   const grupos = new Map();
   for (const registro of validas) {
     if (registro.cantidad <= 0) continue;
@@ -143,8 +174,7 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia }, libros =
     grupo.registros++;
     grupos.set(clave, grupo);
   }
-  const resumen = [...grupos.values()].sort((a, b) => a.linea.localeCompare(b.linea, "es") || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
-  return { validas, combos, totalCombos, marcadas, incidencias, resumen, revisadas, fecha, ventasExcluidas, combosExcluidos };
+  return [...grupos.values()].sort((a, b) => a.linea.localeCompare(b.linea, "es") || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
 }
 
 if (typeof module !== "undefined") module.exports = { campos, fechaISO, cantidadNumerica, sugerir, procesarCorte };

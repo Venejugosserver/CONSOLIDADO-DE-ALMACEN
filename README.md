@@ -9,6 +9,8 @@ CORTE DEL CONSOLIDADO DE VENTAS PARA EL PICKING DEL ALMACEN
 4. **Excel de combos** exporta las filas del día directamente desde ReporteDeCombos con sus columnas originales. En Mobilvendor, el prefijo `COMBO_` de `Comentario Detalle` identifica qué filas se omiten del corte principal.
 5. Las devoluciones y cantidades cero se mantienen en el detalle. Para picking se suman cantidades positivas por código, unidad, empaque, unidad de negocio, línea y sublínea. Los productos sin línea se muestran como **Sin línea**. Asigna un encargado por línea e imprime sus cantidades.
 
+**Facturas a excluir** admite un cuarto archivo opcional con Fecha y Número de documento. Cada coincidencia de fecha y factura excluye todas sus líneas, incluso en el reporte de combos. **Ver ambos cortes** abre el consolidado de Mediodía y Cierre guardados para la fecha elegida en este navegador. Si se vuelve a publicar Mediodía, se debe actualizar el Cierre antes de consultar ambos juntos.
+
 ## Equivalencias de Mobilvendor
 
 - `rif` proviene de `RucCliente`. Para `codalterno` se une ese valor con `DescZona` sin separador. Se retira el nombre del día al comienzo de la zona, con o sin espacio. Por ejemplo, `LunesD11` aporta `D11`.

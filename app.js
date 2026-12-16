@@ -19,7 +19,8 @@ document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = drawIcon
 const tiposFuente = [
   { nombre: "Diamondsoft", nota: "Módulo B · Notas de entrega" },
   { nombre: "Mobilvendor", nota: "Facturas fiscales" },
-  { nombre: "ReporteDeCombos", nota: "Ventas facturadas por combo", catalogo: true }
+  { nombre: "ReporteDeCombos", nota: "Ventas facturadas por combo", catalogo: true },
+  { nombre: "Facturas a excluir", nota: "Opcional · Fecha y número de documento", exclusiones: true }
 ];
 const fuentes = [...tiposFuente];
 const requeridos = ["fecha", "documento", "codigo", "descripcion", "cantidad", "unidad", "linea"];
@@ -31,13 +32,14 @@ let tab = "resumen";
 let ejemplo = false;
 let respaldoEjemplo = null;
 let restaurandoReportes = false;
+let consultandoCorte = false;
 let baseReportes;
 const fuentesOcupadas = new Set();
-const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día" };
+const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día", ambos: "Mediodía y cierre" };
 const tipoSeleccionado = () => document.querySelector('input[name="cut-type"]:checked')?.value;
 const claveMediodia = fecha => "almacen.mediodia.v1:" + fecha;
 
-function leerMediodia(fecha) {
+function leerMediodiaAnterior(fecha) {
   try {
     const datos = JSON.parse(localStorage.getItem(claveMediodia(fecha)));
     const esConteo = conteo => Array.isArray(conteo) && conteo.every(item =>
@@ -49,12 +51,22 @@ function leerMediodia(fecha) {
   }
 }
 
-function mostrarReferencia(fecha = $("cut-date").value) {
+function historialCortes(fecha) {
+  return operarReporte("cortes:" + fecha, "readonly", (_, registro) => registro ?? {});
+}
+
+async function mostrarReferencia(fecha = $("cut-date").value) {
   const nota = $("cut-reference");
   const tipo = tipoSeleccionado();
   nota.hidden = !fecha || !tipo || ejemplo;
   if (nota.hidden) return;
-  const mediodia = leerMediodia(fecha);
+  let mediodia;
+  try {
+    mediodia = (await historialCortes(fecha)).mediodia?.referencia ?? leerMediodiaAnterior(fecha);
+  } catch {
+    mediodia = leerMediodiaAnterior(fecha);
+  }
+  if (fecha !== $("cut-date").value || tipo !== tipoSeleccionado() || ejemplo) return;
   nota.textContent = mediodia
     ? tipo === "cierre" ? "Mediodía registrado para esta fecha. El cierre excluirá las líneas ya procesadas."
       : "Ya hay un corte de mediodía para esta fecha. Al publicar, se actualizará la referencia del cierre."
@@ -77,7 +89,7 @@ function mensaje(texto = "", error = false) {
 
 function renderFuentes() {
   $("sources").innerHTML = fuentes.map((fuente, index) => {
-    const ocupada = restaurandoReportes || fuentesOcupadas.has(index);
+    const ocupada = consultandoCorte || restaurandoReportes || fuentesOcupadas.has(index);
     const deshabilitado = ocupada ? "disabled" : "";
     return `
       <article class="source-card ${fuente.libro ? "loaded" : ""}" aria-busy="${ocupada}">
@@ -97,7 +109,11 @@ function renderFuentes() {
   });
   $("sources").querySelectorAll("[data-map]").forEach(el => el.addEventListener("click", () => abrirMapeo(Number(el.dataset.map))));
   $("sources").querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => quitarArchivo(Number(el.dataset.remove))));
-  $("run").disabled = restaurandoReportes || fuentesOcupadas.size > 0;
+  $("run").disabled = consultandoCorte || restaurandoReportes || fuentesOcupadas.size > 0;
+  $("ver-ambos").disabled = $("run").disabled;
+  for (const control of document.querySelectorAll('#cut-date, #decimal, input[name="cut-type"]')) {
+    control.disabled = consultandoCorte;
+  }
   $("demo").disabled = $("run").disabled;
   $("demo").innerHTML = drawIcon("flask") + (ejemplo ? " Volver a mis archivos" : " Probar con datos de ejemplo");
 }
@@ -152,7 +168,7 @@ function verificarArchivoGuardado(guardado, actual) {
 }
 
 async function quitarArchivo(index) {
-  if (restaurandoReportes || fuentesOcupadas.has(index) || ejemplo) return;
+  if (consultandoCorte || restaurandoReportes || fuentesOcupadas.has(index) || ejemplo) return;
   fuentesOcupadas.add(index);
   const fuente = fuentes[index];
   renderFuentes();
@@ -189,10 +205,15 @@ function leerHoja(libro, hoja, filaCabecera, soloCabecera = false) {
   return { headers, filas, fecha1904: Boolean(libro.Workbook?.WBProps?.date1904) };
 }
 
+function sugerirDocumentoExcluido(headers) {
+  return sugerir(headers, "documento") || ["Número de factura", "Nro. de factura", "Nro. factura", "NúmeroFactura"]
+    .map(nombre => indiceColumna(headers, nombre)).find(Boolean) || "";
+}
+
 function proponer(fuente, hoja, filaCabecera) {
   const datos = leerHoja(fuente.libro, hoja, filaCabecera);
-  const perfil = perfilReporte(datos.headers);
-  const keys = fuente.catalogo ? ["fecha", "documento", "codigo", "combo"] : Object.keys(campos);
+  const perfil = fuente.exclusiones ? "" : perfilReporte(datos.headers);
+  const keys = fuente.exclusiones ? ["fecha", "documento"] : fuente.catalogo ? ["fecha", "documento", "codigo", "combo"] : Object.keys(campos);
   const camposOrigen = {
     dinamica: camposDinamica,
     mobilvendor: camposMobilvendor,
@@ -200,19 +221,25 @@ function proponer(fuente, hoja, filaCabecera) {
   }[perfil];
   const mapeo = Object.fromEntries(keys.map(key => [key, camposOrigen
     ? indiceColumna(datos.headers, camposOrigen[key])
+    : fuente.exclusiones && key === "documento" ? sugerirDocumentoExcluido(datos.headers)
     : key === "combo" ? indiceColumna(datos.headers, "Código del combo") : sugerir(datos.headers, key)]));
   const equivalencias = perfil && perfil !== "combos" ? prepararEquivalencias(datos.headers, perfil) : null;
   return { ...datos, hoja, filaCabecera, mapeo, perfil, equivalencias, combo: "", codigoCombo: "", valoresCombo: [] };
 }
 
-function detectarCabecera(libro, hoja, catalogo) {
+function detectarCabecera(libro, hoja, fuente) {
   const ref = libro.Sheets[hoja]["!ref"];
   const rango = ref ? XLSX.utils.decode_range(ref) : null;
   const primera = rango ? rango.s.r + 1 : 1;
   const ultima = rango ? Math.min(rango.e.r + 1, primera + 29) : primera;
   for (let fila = primera; fila <= ultima; fila++) {
-    const perfil = perfilReporte(leerHoja(libro, hoja, fila, true).headers);
-    if (perfil && (perfil === "combos") === Boolean(catalogo)) return { hoja, fila };
+    const { headers } = leerHoja(libro, hoja, fila, true);
+    if (fuente.exclusiones) {
+      if (sugerir(headers, "fecha") && sugerirDocumentoExcluido(headers)) return { hoja, fila };
+      continue;
+    }
+    const perfil = perfilReporte(headers);
+    if (perfil && (perfil === "combos") === Boolean(fuente.catalogo)) return { hoja, fila };
   }
   return { hoja, fila: primera };
 }
@@ -221,8 +248,8 @@ function prepararLibro(fuente, libro, archivo) {
   if (!libro.SheetNames.length) throw new Error("El archivo no tiene hojas.");
   const patron = /^(DINAMICA|ReporteGeneral|ReporteDeCombos)/i.exec(archivo)?.[1].toLowerCase();
   const esperado = fuente.catalogo ? "reportedecombos" : fuente.nombre === "Mobilvendor" ? "reportegeneral" : "dinamica";
-  if (patron && patron !== esperado) throw new Error("Este archivo corresponde a otro reporte del corte.");
-  const { hoja, fila } = detectarCabecera(libro, libro.SheetNames[0], fuente.catalogo);
+  if (!fuente.exclusiones && patron && patron !== esperado) throw new Error("Este archivo corresponde a otro reporte del corte.");
+  const { hoja, fila } = detectarCabecera(libro, libro.SheetNames[0], fuente);
   return { ...fuente, libro, archivo, ...proponer({ ...fuente, libro }, hoja, fila) };
 }
 
@@ -262,7 +289,7 @@ async function abrirArchivo(index, archivo, id, configuracion) {
 }
 
 async function cargarArchivo(index, archivo) {
-  if (restaurandoReportes || fuentesOcupadas.has(index)) return;
+  if (consultandoCorte || restaurandoReportes || fuentesOcupadas.has(index)) return;
   limpiarEjemplo();
   fuentesOcupadas.add(index);
   renderFuentes();
@@ -313,16 +340,17 @@ function abrirMapeo(index) {
   let datos = { ...fuente, mapeo: { ...fuente.mapeo } };
   $("map-title").textContent = "Columnas de " + fuente.nombre;
   function pintar() {
-    const fields = fuente.catalogo ? ["documento", "codigo", "fecha", "combo"] : Object.keys(campos);
+    const soloDocumentos = fuente.exclusiones || fuente.catalogo;
+    const fields = fuente.exclusiones ? ["fecha", "documento"] : fuente.catalogo ? ["documento", "codigo", "fecha", "combo"] : Object.keys(campos);
     $("map-content").innerHTML = `
       <div class="source-selects">
         <label>Hoja<select id="map-sheet">${fuente.libro.SheetNames.map((name, i) => `<option value="${i}" ${name === datos.hoja ? "selected" : ""}>${escapeHTML(name)}</option>`).join("")}</select></label>
         <label>Fila de encabezados<input id="map-row" type="number" min="1" max="1048576" step="1" value="${datos.filaCabecera}"></label>
       </div>
-      <p class="map-note">${fuente.catalogo ? "Asigna la fecha de creación y los campos del reporte de combos. El Excel conserva las columnas de esta hoja." : "Los campos con asterisco son obligatorios. Conserva los códigos tal como aparecen en el reporte."}</p>
+      <p class="map-note">${fuente.exclusiones ? "Asigna la fecha y el número de documento de la lista de exclusiones." : fuente.catalogo ? "Asigna la fecha de creación y los campos del reporte de combos. El Excel conserva las columnas de esta hoja." : "Los campos con asterisco son obligatorios. Conserva los códigos tal como aparecen en el reporte."}</p>
       <div class="map-grid">
-        ${fields.map(key => `<label>${key === "combo" ? "Código del combo" : campos[key][0]}${!fuente.catalogo && requeridos.includes(key) ? " *" : ""}<select data-field="${key}">${opciones(datos.headers, datos.mapeo[key])}</select></label>`).join("")}
-        ${fuente.catalogo ? "" : `
+        ${fields.map(key => `<label>${key === "combo" ? "Código del combo" : campos[key][0]}${(fuente.exclusiones || (!soloDocumentos && requeridos.includes(key))) ? " *" : ""}<select data-field="${key}">${opciones(datos.headers, datos.mapeo[key])}</select></label>`).join("")}
+        ${soloDocumentos ? "" : `
           <label>Columna que marca combos<select id="map-combo">${opciones(datos.headers, datos.combo)}</select></label>
           <label>Columna del código de combo<select id="map-combo-id">${opciones(datos.headers, datos.codigoCombo)}</select></label>
           <label class="wide">Valores que identifican combos<input id="map-values" value="${escapeHTML(datos.valoresCombo.join(", "))}" placeholder="Ej. Sí, COMBO, 1"></label>`}
@@ -332,7 +360,7 @@ function abrirMapeo(index) {
       <div class="dialog-footer"><button id="map-save" class="button primary">Guardar columnas</button></div>`;
     $("map-sheet").addEventListener("change", event => {
       const hoja = fuente.libro.SheetNames[Number(event.target.value)];
-      const { fila } = detectarCabecera(fuente.libro, hoja, fuente.catalogo);
+      const { fila } = detectarCabecera(fuente.libro, hoja, fuente);
       datos = proponer(fuente, hoja, fila);
       pintar();
     });
@@ -345,7 +373,7 @@ function abrirMapeo(index) {
       if (fuentesOcupadas.has(index)) return;
       if (!$("map-row").checkValidity() || !$("map-row").value) return $("map-row").reportValidity();
       $("map-content").querySelectorAll("[data-field]").forEach(el => { datos.mapeo[el.dataset.field] = el.value; });
-      if (!fuente.catalogo) {
+      if (!soloDocumentos) {
         datos.combo = $("map-combo").value;
         datos.codigoCombo = $("map-combo-id").value;
         datos.valoresCombo = $("map-values").value.split(",").map(limpio).filter(Boolean);
@@ -392,6 +420,11 @@ function abrirMapeo(index) {
 }
 
 function validarMapeo(fuente) {
+  if (fuente.exclusiones) {
+    const { fecha, documento } = fuente.mapeo;
+    if (!fecha || !documento || fecha === documento) return "Asigna columnas distintas para la fecha y el número de documento.";
+    return "";
+  }
   if (!fuente.filas.length) return "La hoja seleccionada no tiene filas de datos.";
   if (fuente.catalogo && !fuente.mapeo.fecha) {
     return "Selecciona la columna de fecha de creación.";
@@ -419,6 +452,27 @@ function invalidar() {
   $("print-area").replaceChildren();
 }
 
+function presentarCorte(resultado) {
+  corte = resultado;
+  tab = "resumen";
+  renderCorte();
+  renderPicking();
+}
+
+async function consultarCorte(accion) {
+  if ($("run").disabled) return;
+  consultandoCorte = true;
+  renderFuentes();
+  try {
+    return await accion();
+  } catch (error) {
+    return mensaje(error.message || "El navegador no pudo guardar o recuperar el corte.", true);
+  } finally {
+    consultandoCorte = false;
+    renderFuentes();
+  }
+}
+
 function ejecutar() {
   const fecha = $("cut-date").value;
   const tipo = tipoSeleccionado();
@@ -427,42 +481,97 @@ function ejecutar() {
     return mensaje("Selecciona Mediodía o Cierre del día antes de publicar.", true);
   }
   if (!fechaISO(fecha)) return mensaje("Selecciona la fecha del corte.", true);
-  const sinCargar = fuentes.find(fuente => !fuente.libro);
+  const sinCargar = fuentes.find(fuente => !fuente.exclusiones && !fuente.libro);
   if (sinCargar) return mensaje("Carga el archivo de " + sinCargar.nombre + ".", true);
-  for (const fuente of fuentes) {
+  for (const fuente of fuentes.filter(item => item.libro)) {
     const problema = validarMapeo(fuente);
     if (problema) return mensaje(fuente.nombre + ". " + problema, true);
   }
-  const mediodia = tipo === "cierre" ? leerMediodia(fecha) : null;
-  if (tipo === "cierre" && (ejemplo || !mediodia)) {
-    return mensaje("Para publicar el cierre, primero publica el corte de mediodía de esta fecha con tus reportes en este navegador.", true);
-  }
-  try {
-    const resultado = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha, decimal: $("decimal").value, mediodia });
-    const tieneErrores = resultado.incidencias.some(item => item.tipo === "Error");
-    if (tipo === "mediodia" && !ejemplo && !tieneErrores) {
-      const referencia = {
-        ventas: contarRepeticiones(resultado.revisadas.map(claveVenta)),
-        combos: contarRepeticiones(resultado.combos.map(item => item.claveCorte))
-      };
-      try {
-        localStorage.setItem(claveMediodia(fecha), JSON.stringify(referencia));
-      } catch {
-        return mensaje("El navegador no pudo guardar la referencia de mediodía. Habilita el almacenamiento y vuelve a publicar.", true);
-      }
+  return consultarCorte(async () => {
+    const guardados = ejemplo ? {} : await historialCortes(fecha);
+    const mediodia = tipo === "cierre" && !ejemplo
+      ? guardados.mediodia?.referencia ?? leerMediodiaAnterior(fecha) : null;
+    if (tipo === "cierre" && !mediodia) {
+      return mensaje("Para publicar el cierre, primero publica el corte de mediodía de esta fecha con tus reportes en este navegador.", true);
     }
-    corte = { ...resultado, tipo };
+    const resultado = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha,
+      decimal: $("decimal").value, mediodia, exclusiones: fuentes[3].libro ? fuentes[3] : null });
+    const guardable = !ejemplo && !resultado.incidencias.some(item => item.tipo === "Error");
+    const datos = { ...resultado, tipo, columnasCombo: fuentes[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []),
+      usaEquivalencias: fuentes.slice(0, 2).some(fuente => fuente.equivalencias) };
+    if (guardable) {
+      const registro = { id: crypto.randomUUID(), datos };
+      if (tipo === "mediodia") {
+        registro.referencia = {
+          ventas: contarRepeticiones([...resultado.validas, ...resultado.marcadas].map(claveVenta)),
+          combos: contarRepeticiones(resultado.combos.map(item => item.claveCorte))
+        };
+      } else {
+        registro.mediodiaId = guardados.mediodia?.id;
+      }
+      const clave = "cortes:" + fecha;
+      await operarReporte(clave, "readwrite", (almacen, actual) => {
+        if (tipo === "cierre" && actual?.mediodia?.id !== registro.mediodiaId) {
+          throw new Error("El mediodía cambió en otra pestaña. Vuelve a publicar el cierre.");
+        }
+        almacen.put({ ...actual, [tipo]: registro }, clave);
+      });
+    }
+    presentarCorte(datos);
     mostrarReferencia(fecha);
     mensaje(ejemplo ? "Corte de mediodía generado con datos de ejemplo."
       : "Corte de " + nombresCorte[tipo].toLocaleLowerCase("es") + " generado para " + fecha + ".");
-    tab = "resumen";
-    renderCorte();
-    renderPicking();
     return true;
-  } catch (error) {
-    corte = null;
-    mensaje("No se pudo procesar el corte. " + error.message, true);
-  }
+  });
+}
+
+function unirCombos(cortes) {
+  const columnasCombo = [];
+  const indices = new Map();
+  const combos = cortes.flatMap(corte => {
+    const nombres = new Map();
+    const columnas = corte.columnasCombo.map(([origen, titulo]) => {
+      const nombre = canon(titulo);
+      const ocurrencia = (nombres.get(nombre) ?? 0) + 1;
+      nombres.set(nombre, ocurrencia);
+      const clave = JSON.stringify([nombre, ocurrencia]);
+      if (!indices.has(clave)) {
+        const destino = "col" + columnasCombo.length;
+        indices.set(clave, destino);
+        columnasCombo.push([destino, titulo]);
+      }
+      return [origen, indices.get(clave)];
+    });
+    return corte.combos.map(({ fecha, documento, codigo, combo, unidades, ...datos }) =>
+      ({ fecha, documento, codigo, combo, unidades, ...Object.fromEntries(columnas.map(([origen, destino]) => [destino, datos[origen]])) }));
+  });
+  return { combos, columnasCombo };
+}
+
+function verAmbosCortes() {
+  const fecha = $("cut-date").value;
+  if (!fechaISO(fecha)) return mensaje("Selecciona la fecha de los cortes.", true);
+  return consultarCorte(async () => {
+    const { mediodia, cierre } = await historialCortes(fecha);
+    if (!mediodia || !cierre) return mensaje("Publica Mediodía y Cierre del día para esta fecha antes de ver ambos cortes.", true);
+    if (cierre.mediodiaId !== mediodia.id) {
+      return mensaje("El mediodía cambió después del cierre. Vuelve a publicar el cierre para consultar ambos juntos.", true);
+    }
+    const cortes = [mediodia.datos, cierre.datos];
+    const validas = cortes.flatMap(item => item.validas);
+    const incidencias = cortes.flatMap(item => item.incidencias);
+    const { combos, columnasCombo } = unirCombos(cortes);
+    const totalCombos = combos.some(item => item.unidades === null) || cortes.some(item => item.totalCombos === null)
+      ? null : combos.reduce((total, item) => total + item.unidades, 0);
+    if (ejemplo) {
+      limpiarEjemplo();
+      $("cut-date").value = fecha;
+    }
+    presentarCorte({ fecha, tipo: "ambos", validas, incidencias, combos, totalCombos, columnasCombo,
+      revisadas: cortes.flatMap(item => item.revisadas), usaEquivalencias: cortes.some(item => item.usaEquivalencias),
+      resumen: resumirVentas(validas, incidencias) });
+    location.hash = "#validacion";
+  });
 }
 
 const columnas = keys => keys.map(key => [key, campos[key][0]]);
@@ -491,8 +600,9 @@ function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
   return [
     [productos.size, "Productos únicos", "Códigos distintos del detalle del corte."],
     [negocios.size, "Unidades de negocio", "Unidades de negocio identificadas en el detalle del corte."],
-    [totalCombos, "Total de combos del archivo", totalCombos === null
+    [totalCombos, tipo === "ambos" ? "Total de combos de ambos cortes" : "Total de combos del archivo", totalCombos === null
       ? "No se pudo leer la columna Cantidad de ReporteDeCombos."
+      : tipo === "ambos" ? "Suma de los combos de ambos cortes de la fecha seleccionada."
       : tipo === "cierre" ? "Suma de Cantidad del archivo después de excluir los registros de mediodía."
       : "Suma de la columna Cantidad del archivo ReporteDeCombos completo."],
     [facturasExcluidas.size, "Facturas excluidas", "Documentos del día sin registros en el detalle del corte."]
@@ -506,8 +616,8 @@ function renderCorte() {
     combos: ["Combos", corte.combos, vistaCombos],
     incidencias: ["Incidencias", corte.incidencias, incidencias]
   };
-  const columnasCombo = fuentes[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []);
-  const columnasDetalle = fuentes.slice(0, 2).some(fuente => fuente.equivalencias)
+  const columnasCombo = corte.columnasCombo;
+  const columnasDetalle = corte.usaEquivalencias
     ? [...columnasDinamica.map(campo => [campo, campo]), ["origen", "Origen"], ["fila", "Fila"]]
     : detalle;
   const filasDetalle = corte.validas.map(item => {
@@ -520,6 +630,7 @@ function renderCorte() {
   el.className = "";
   el.innerHTML = `
     <p class="turno-resumen"><strong>${nombresCorte[corte.tipo]}</strong> · ${escapeHTML(corte.fecha)}</p>
+    ${corte.ventasPorLista || corte.combosPorLista ? `<p class="notice">Excluidas por lista: ${numero.format(corte.ventasPorLista)} líneas de venta y ${numero.format(corte.combosPorLista)} filas de combos.</p>` : ""}
     ${corte.tipo === "cierre" ? `<p class="notice">Excluidas del mediodía: ${numero.format(corte.ventasExcluidas)} líneas de venta y ${numero.format(corte.combosExcluidos)} filas de combos.</p>` : ""}
     <div class="stats">${stats.map(([total, label, descripcion]) => `<div class="stat" title="${descripcion}"><b>${total === null ? "—" : numero.format(total)}</b><span>${label}</span></div>`).join("")}</div>
     ${errores ? '<div class="notice error">Corrige los errores del corte antes de descargar o imprimir.</div>' : ""}
@@ -528,7 +639,7 @@ function renderCorte() {
       ${Object.entries(vistas).map(([key, [titulo]]) => `<button data-tab="${key}" aria-pressed="${key === tab}">${titulo}</button>`).join("")}
     </div><div class="actions">
       <button id="export-main" class="button secondary" ${errores || !corte.revisadas.length ? "disabled" : ""}>Excel del corte</button>
-      <button id="export-combos" class="button secondary" ${!corte.combos.length ? "disabled" : ""}>Excel de combos</button>
+      <button id="export-combos" class="button secondary" ${errores || !corte.combos.length ? "disabled" : ""}>Excel de combos</button>
     </div></div>` + tabla(vistas[tab][1], vistas[tab][2]);
   el.querySelectorAll("[data-tab]").forEach(item => item.addEventListener("click", () => {
     tab = item.dataset.tab;
@@ -664,7 +775,8 @@ function cargarEjemplo() {
       [fecha, "F-504", "00730", "CB-22", 1, 6]]
   ];
   responsables.clear();
-  tiposFuente.forEach((fuente, i) => {
+  fuentes[3] = tiposFuente[3];
+  tiposFuente.slice(0, 3).forEach((fuente, i) => {
     fuentes[i] = prepararLibro(fuente, demoLibro(reportes[i]), ["diamondsoft-demo.xlsx", "mobilvendor-demo.xlsx", "combos-demo.xlsx"][i]);
     if (i !== 2) Object.assign(fuentes[i], { combo: "12", codigoCombo: "13", valoresCombo: ["COMBO"] });
   });
@@ -681,9 +793,10 @@ for (const control of document.querySelectorAll('input[name="cut-type"]')) {
   control.addEventListener("change", cambiarCorte);
 }
 $("decimal").addEventListener("change", invalidar);
-$("run").addEventListener("click", () => {
-  if (ejecutar()) location.hash = "#validacion";
+$("run").addEventListener("click", async () => {
+  if (await ejecutar()) location.hash = "#validacion";
 });
+$("ver-ambos").addEventListener("click", verAmbosCortes);
 $("demo").addEventListener("click", cargarEjemplo);
 const enlacesSecciones = [...document.querySelectorAll(".sidebar nav a")];
 
