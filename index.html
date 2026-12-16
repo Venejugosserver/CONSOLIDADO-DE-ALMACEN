@@ -4,13 +4,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#132d27">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=10">
+<link rel="stylesheet" href="./styles.css?v=11">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=8"></script>
 <script defer src="./reportes.js?v=9"></script>
-<script defer src="./vistas.js?v=10"></script>
-<script defer src="./app.js?v=8"></script>
-<script defer src="./admin.js?v=8"></script>
+<script defer src="./vistas.js?v=11"></script>
+<script defer src="./app.js?v=11"></script>
+<script defer src="./sincronizacion.js?v=11"></script>
+<script defer src="./admin.js?v=11"></script>
 </head>
 <body>
 <div class="layout">
@@ -65,8 +66,27 @@
     <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
       <div class="panel-head">
         <div class="heading-icon" data-icon="upload"></div>
-        <div><h2 id="admin-title">Publicar en GitHub</h2><p>Actualiza los archivos de la herramienta en el repositorio y la rama configurados.</p></div>
+        <div><h2 id="admin-title">Administración de GitHub</h2><p>Sincroniza los datos de un equipo a otro y actualiza la aplicación.</p></div>
       </div>
+      <section aria-labelledby="sync-title" class="sync-panel">
+        <h3 id="sync-title">Datos de almacén</h3>
+        <p class="table-note">Usa el mismo repositorio privado y rama en ambos dispositivos.</p>
+        <form id="sync-form" autocomplete="off">
+          <div class="github-fields">
+            <label>Repositorio privado<input id="sync-repo" placeholder="propietario/repositorio" spellcheck="false" required></label>
+            <label>Rama<input id="sync-branch" value="main" spellcheck="false" required></label>
+            <label>Token del repositorio privado<input id="sync-token" type="password" autocomplete="off" required></label>
+          </div>
+          <div class="github-actions">
+            <button id="sync-save" class="button secondary" type="submit">Guardar conexión privada</button>
+            <button id="sync-publish" class="button primary" type="button">Publicar cambios</button>
+            <button id="sync-pull" class="button secondary" type="button">Traer copia de GitHub</button>
+          </div>
+          <p class="table-note">Publicación automática cada 5 minutos, de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela), mientras la herramienta esté abierta.</p>
+          <p id="sync-message" class="message" role="status" hidden></p>
+        </form>
+      </section>
+      <h3>Archivos de la aplicación</h3>
       <form id="github-form" autocomplete="off">
         <div class="github-fields">
           <label>Repositorio
@@ -85,7 +105,7 @@
         <p class="table-note">Usa un token de alcance fino para este repositorio con permiso <b>Contents: Read and write</b>. La configuración se guarda en este navegador.</p>
         <div class="github-actions">
           <button class="button secondary" id="github-save" type="submit">Guardar y probar conexión</button>
-          <button class="button primary" id="github-publish" type="button" aria-describedby="github-state">Publicar cambios</button>
+          <button class="button primary" id="github-publish" type="button" aria-describedby="github-state">Publicar aplicación</button>
         </div>
         <p id="github-message" class="message" role="status" hidden></p>
         <p id="github-state" class="table-note">Se publican los archivos del sitio que tienes abierto.</p>

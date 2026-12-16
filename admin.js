@@ -4,7 +4,7 @@
   const claveConfiguracion = "almacen.github.v1";
   const archivoPublicado = "datos/picking.json";
   const archivosSitio = [
-    "index.html", "styles.css", "engine.js", "reportes.js", "app.js", "admin.js", "vistas.js",
+    "index.html", "styles.css", "engine.js", "reportes.js", "app.js", "admin.js", "vistas.js", "sincronizacion.js",
     "vendor/xlsx.full.min.js", "vendor/LICENSE"
   ];
   const camposGitHub = ["repo", "branch", "folder", "token"];
@@ -70,19 +70,19 @@
     publicar.disabled = ocupado;
   }
 
-  function solicitarGitHub(datos, ruta = "", opciones = {}) {
+  function solicitarGitHub(datos, ruta = "", { accept = "application/vnd.github+json", tiempo = 15000, ...opciones } = {}) {
     const repo = datos.repo.split("/").map(encodeURIComponent).join("/");
     return fetch("https://api.github.com/repos/" + repo + ruta, {
       ...opciones,
       headers: {
-        Accept: "application/vnd.github+json",
+        Accept: accept,
         Authorization: "Bearer " + datos.token,
         "X-GitHub-Api-Version": "2022-11-28",
         ...(opciones.body ? { "Content-Type": "application/json" } : {})
       },
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(tiempo)
     });
   }
 
@@ -262,4 +262,5 @@
   });
   estadoPublicacion();
   cargarPickingPublicado();
+  iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion });
 }

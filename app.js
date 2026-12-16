@@ -152,6 +152,7 @@ async function operarReporte(index, modo, operacion) {
     lectura.onsuccess = () => {
       try {
         resultado = operacion(almacen, lectura.result);
+        if (modo === "readwrite") almacen.put(crypto.randomUUID(), "sync:revision");
       } catch (error) {
         fallo = error;
         tx.abort();
@@ -319,7 +320,8 @@ async function cargarArchivo(index, archivo) {
 async function restaurarReportes() {
   restaurandoReportes = true;
   renderFuentes();
-  const resultados = await Promise.allSettled(tiposFuente.map(async (_, index) => {
+  const resultados = await Promise.allSettled(tiposFuente.map(async (fuente, index) => {
+    fuentes[index] = fuente;
     const guardado = await operarReporte(index, "readonly", (_, registro) => registro);
     if (!guardado) return;
     const { archivo, id, configuracion, cargadoEn } = guardado;
@@ -455,6 +457,7 @@ function invalidar() {
   renderPicking();
   renderFacturacion();
   $("print-area").replaceChildren();
+  document.dispatchEvent(new Event("almacen:vista"));
 }
 
 function presentarCorte(resultado) {
@@ -528,6 +531,7 @@ function ejecutar() {
       });
     }
     presentarCorte(datos);
+    document.dispatchEvent(new Event("almacen:vista"));
     mostrarReferencia(fecha);
     mensaje(ejemplo ? "Corte de mediodía generado con datos de ejemplo."
       : "Corte de " + nombresCorte[tipo].toLocaleLowerCase("es") + " generado para " + fecha + ".");
@@ -558,41 +562,45 @@ function unirCombos(cortes) {
   return { combos, columnasCombo };
 }
 
+function consolidarCortes(fecha, { mediodia, cierre, ambos }) {
+  if (!mediodia || !cierre || cierre.mediodiaId !== mediodia.id) return null;
+  const cortes = [mediodia.datos, cierre.datos];
+  const validas = cortes.flatMap(item => item.validas).filter(item => item.cantidad > 0);
+  const incidencias = cortes.flatMap(item => item.incidencias);
+  const { combos, columnasCombo } = unirCombos(cortes);
+  const totalCombos = combos.some(item => item.unidades === null) || cortes.some(item => item.totalCombos === null)
+    ? null : combos.reduce((total, item) => total + item.unidades, 0);
+  const revision = llave([mediodia.id, cierre.id]);
+  if (ambos?.revision === revision) return ambos.datos;
+  const encargados = new Map([...(mediodia.datos.encargados ?? []), ...(cierre.datos.encargados ?? [])]);
+  for (const [linea, nombre] of mediodia.datos.encargados ?? []) {
+    const otro = (cierre.datos.encargados ?? []).find(item => item[0] === linea);
+    if (otro && !iguales(otro[1], nombre)) encargados.delete(linea);
+  }
+  const asignados = resumirVentas(validas, []).every(item => encargados.has(llave([item.linea])));
+  return { fecha, tipo: "ambos", revision, validas, incidencias, combos, totalCombos, columnasCombo,
+    encargados: asignados ? [...encargados] : null,
+    revisadas: cortes.flatMap(item => item.revisadas), usaEquivalencias: cortes.some(item => item.usaEquivalencias),
+    resumen: resumirVentas(validas, incidencias) };
+}
+
 function verAmbosCortes() {
   const fecha = $("cut-date").value;
   if (!fechaISO(fecha)) return mensaje("Selecciona la fecha de los cortes.", true);
   return consultarCorte(async () => {
-    const { mediodia, cierre, ambos } = await historialCortes(fecha);
-    if (!mediodia || !cierre) return mensaje("Publica Mediodía y Cierre del día para esta fecha antes de ver ambos cortes.", true);
-    if (cierre.mediodiaId !== mediodia.id) {
-      return mensaje("El mediodía cambió después del cierre. Vuelve a publicar el cierre para consultar ambos juntos.", true);
+    const historial = await historialCortes(fecha);
+    const resultado = consolidarCortes(fecha, historial);
+    if (!resultado) {
+      return mensaje(historial.mediodia && historial.cierre
+        ? "El mediodía cambió después del cierre. Vuelve a publicar el cierre para consultar ambos juntos."
+        : "Publica Mediodía y Cierre del día para esta fecha antes de ver ambos cortes.", true);
     }
-    const cortes = [mediodia.datos, cierre.datos];
-    const validas = cortes.flatMap(item => item.validas).filter(item => item.cantidad > 0);
-    const incidencias = cortes.flatMap(item => item.incidencias);
-    const { combos, columnasCombo } = unirCombos(cortes);
-    const totalCombos = combos.some(item => item.unidades === null) || cortes.some(item => item.totalCombos === null)
-      ? null : combos.reduce((total, item) => total + item.unidades, 0);
     if (ejemplo) {
       limpiarEjemplo();
       $("cut-date").value = fecha;
     }
-    const revision = llave([mediodia.id, cierre.id]);
-    if (ambos?.revision === revision) {
-      presentarCorte(ambos.datos);
-      location.hash = "#validacion";
-      return;
-    }
-    const encargados = new Map([...(mediodia.datos.encargados ?? []), ...(cierre.datos.encargados ?? [])]);
-    for (const [linea, nombre] of mediodia.datos.encargados ?? []) {
-      const otro = (cierre.datos.encargados ?? []).find(item => item[0] === linea);
-      if (otro && !iguales(otro[1], nombre)) encargados.delete(linea);
-    }
-    const asignados = resumirVentas(validas, []).every(item => encargados.has(llave([item.linea])));
-    presentarCorte({ fecha, tipo: "ambos", revision, validas, incidencias, combos, totalCombos, columnasCombo,
-      encargados: asignados ? [...encargados] : null,
-      revisadas: cortes.flatMap(item => item.revisadas), usaEquivalencias: cortes.some(item => item.usaEquivalencias),
-      resumen: resumirVentas(validas, incidencias) });
+    presentarCorte(resultado);
+    document.dispatchEvent(new Event("almacen:vista"));
     location.hash = "#validacion";
   });
 }
@@ -678,5 +686,5 @@ $("cut-midday").checked = false;
 $("cut-close").checked = false;
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-restaurarReportes();
+const cargaInicialReportes = restaurarReportes();
 renderFacturacion();

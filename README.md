@@ -18,6 +18,14 @@ CORTE DEL CONSOLIDADO DE VENTAS PARA EL PICKING DEL ALMACEN
 - `precio_dolar_oferta` se calcula como `PrecioUnitario × (100 − Descuento, %) ÷ 100`.
 - `semana` usa el calendario ISO. `ventas_bruta` toma solo cantidades positivas y `devolucion` solo cantidades negativas.
 
-Para actualizar la aplicación, usa **Administración → Publicar cambios**. Esta acción sube los archivos del sitio que tienes abierto a la rama configurada. Los reportes se procesan en el navegador con **Publicar corte**.
+Para actualizar la aplicación, usa **Administración → Publicar aplicación**. Esta acción sube los archivos del sitio que tienes abierto a la rama configurada. Los reportes se procesan en el navegador con **Publicar corte**.
 
 El sitio es estático y puede alojarse en GitHub Pages. Incluye SheetJS Community Edition 0.20.3 y su licencia en `vendor/LICENSE`.
+
+## Sincronización entre dispositivos
+
+En **Administración**, configura en cada navegador el mismo repositorio privado y rama. GitHub Pages debe estar desactivado en ese repositorio. Inicialízalo con un README y usa un token con **Contents: Read and write**. El repositorio de la aplicación puede seguir siendo público.
+
+**Publicar cambios** guarda una copia de los archivos originales, sus mapeos, los cortes y las asignaciones. **Traer copia de GitHub** permite consultar la copia desde otro equipo. El token se guarda solo en el navegador que lo configuró.
+
+Mientras la herramienta está abierta, se sincroniza cada cinco minutos de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela). Si hay cambios incompatibles entre equipos, se conserva la copia local y se indica que existe otra en GitHub. Al traerla, se pide confirmación si hay cambios locales pendientes.

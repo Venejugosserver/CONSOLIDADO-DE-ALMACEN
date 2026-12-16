@@ -124,3 +124,6 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 
 .requiere-guardado { cursor: pointer; }
 .requiere-guardado button:disabled { pointer-events: none; }
+
+.sync-panel { padding-bottom: 18px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.sync-panel .github-fields, h3 + #github-form { margin-top: 12px; }

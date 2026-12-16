@@ -326,6 +326,7 @@ async function guardarRevision(siguiente, cambioDatos = false) {
     renderCorte();
     renderPicking();
     renderFacturacion();
+    document.dispatchEvent(new Event("almacen:vista"));
     return true;
   } catch (error) {
     await avisarModal("No se pudieron guardar los cambios", error.message || "Revisa el almacenamiento del navegador.");
