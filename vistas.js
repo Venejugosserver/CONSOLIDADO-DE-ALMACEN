@@ -13,6 +13,7 @@ const columnasFactura = [["origen", "Origen"], ["documento", "Número de documen
 const columnasRegistro = [...columnasPicking.slice(0, 2), ["linea", "Línea"], ["sublinea", "Sublínea"],
   ["unidad", "Tipo de unidad"], ["empaque", "Tipo de empaque"], ["cantidad", "Cantidad"]];
 const columnasCombo = [["combo", "Combo"], ["descripcion", "Tipo de combo"], ["unidades", "Cantidad"]];
+const columnasImpresionCombos = [["descripcion", "Descripción del combo"], ["unidades", "Cantidad"]];
 const columnasExclusion = [
   ["origen", "Origen"], ["documento", "Documento"], ["codigo", "Código"], ["descripcion", "Nombre del producto"],
   ["unidad", "Tipo de unidad"], ["cantidad", "Cantidad"], ["motivo", "Motivo"]
@@ -109,17 +110,23 @@ function productosDelCorte() {
   }));
 }
 
+function encargadosGuardados() {
+  if (!Array.isArray(corte?.encargados) || corte.incidencias.some(item => item.tipo === "Error")) return false;
+  const guardados = new Map(corte.encargados);
+  return lineasDelCorte(corte.resumen).every(({ key }) => guardados.has(key) && guardados.get(key) === limpio(responsables.get(key)));
+}
+
 function datosImprimibles() {
-  const guardados = new Map(corte?.encargados ?? []);
-  return Boolean(corte && corte.resumen.length && !corte.incidencias.some(item => item.tipo === "Error") &&
-    lineasDelCorte(corte.resumen).every(({ key }) => guardados.has(key) && guardados.get(key) === limpio(responsables.get(key))));
+  return Boolean(corte?.resumen.length && encargadosGuardados());
 }
 
 function mostrarAvisoImpresion() {
   if (corte?.incidencias.some(item => item.tipo === "Error")) {
     return avisarModal("Revisa los registros excluidos", "Corrige los errores del corte antes de imprimir.");
   }
-  return avisarModal("Guarda los encargados", "Completa las asignaciones en Picking por línea y pulsa Guardar encargados antes de imprimir.");
+  return avisarModal("Guarda los encargados", corte?.resumen.length
+    ? "Completa las asignaciones en Picking por línea y pulsa Guardar encargados antes de imprimir."
+    : "En Picking por línea, pulsa Guardar encargados y confirma el corte antes de imprimir los combos.");
 }
 function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
   const productos = new Set(validas.map(item => llave([item.codigo])));
@@ -134,7 +141,7 @@ function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
     [totalCombos, tipo === "ambos" ? "Total de combos de ambos cortes" : "Total de combos del archivo", totalCombos === null
       ? "No se pudo leer la columna Cantidad de ReporteDeCombos."
       : tipo === "ambos" ? "Suma de los combos de ambos cortes de la fecha seleccionada."
-      : "Suma de los valores numéricos de la columna K del ReporteDeCombos original."],
+      : "Suma de los valores numéricos de la columna de cantidad de combos del archivo original."],
     [facturasExcluidas.size, "Facturas excluidas", "Documentos del día sin registros en el detalle del corte."]
   ];
 }
@@ -177,12 +184,31 @@ function ordenCombos(a, b) {
     ordenTexto(a.combo, b.combo);
 }
 
+function consolidarCombos(filas) {
+  const grupos = new Map();
+  for (const item of filas) {
+    if (!(item.unidades > 0)) continue;
+    const clave = canon(item.combo || item.descripcion);
+    const grupo = grupos.get(clave) ?? { ...item, unidades: 0 };
+    if (!grupo.descripcion && item.descripcion) grupo.descripcion = item.descripcion;
+    grupo.unidades = Number((grupo.unidades + item.unidades).toPrecision(15));
+    grupos.set(clave, grupo);
+  }
+  return [...grupos.values()].map(item => ({ ...item, descripcion: item.descripcion || item.combo })).sort(ordenCombos);
+}
+
 function renderVistaValidacion() {
   const el = $("vista-validacion");
   if (tab === "resumen") {
     el.innerHTML = tabla(productosDelCorte(), columnasProducto);
   } else if (tab === "combos") {
-    el.innerHTML = tabla(corte.combos.filter(item => item.unidades > 0).sort(ordenCombos), columnasCombo);
+    const combos = consolidarCombos(corte.combos);
+    el.innerHTML = tabla(combos, columnasCombo) + (combos.length
+      ? `<div class="revision-bar"><button id="print-combos" class="button primary">${drawIcon("clipboard")} Imprimir combos</button></div>` : "");
+    $("print-combos")?.addEventListener("click", () => {
+      if (!encargadosGuardados()) return mostrarAvisoImpresion();
+      imprimirLista("Lista de combos", combos, columnasImpresionCombos, [80, 20]);
+    });
   } else if (tab === "incidencias") {
     renderExclusiones(el);
   } else {
@@ -363,7 +389,8 @@ function renderPicking() {
   const lineas = lineasDelCorte(activo?.resumen ?? []);
   const asignaciones = publicado ? new Map(publicado.encargados.map(([linea, nombre]) => [llave([linea]), nombre])) : responsables;
   const el = $("picking-body");
-  if (!lineas.length) {
+  const soloCombos = !lineas.length && corte?.combos.some(item => item.unidades > 0);
+  if (!lineas.length && !soloCombos) {
     el.className = "empty";
     el.innerHTML = drawIcon("box") + (activo
       ? "<strong>Sin productos para separar</strong><p>El corte no contiene cantidades válidas para picking.</p>"
@@ -373,6 +400,7 @@ function renderPicking() {
   el.className = "";
   el.innerHTML = `
     <p class="turno-resumen"><strong>${escapeHTML(nombresCorte[activo.tipo] ?? "Corte publicado")}</strong> · ${escapeHTML(activo.fecha)}</p>
+    ${soloCombos ? '<p class="notice">Este corte contiene combos y no requiere asignaciones por línea. Confirma el guardado para imprimirlos.</p>' : ""}
     <div class="assign-grid">${lineas.map(({ key, linea, productos }, i) => `<label class="assignment">
       <strong>${escapeHTML(linea)}</strong><span>${productos.length} grupos de producto</span>
       <input type="text" data-assign="${i}" aria-label="Encargado de ${escapeHTML(linea)}" placeholder="Nombre del encargado"
@@ -381,8 +409,8 @@ function renderPicking() {
     ${publicado ? "" : '<div class="revision-bar"><button id="guardar-encargados" class="button primary">Guardar encargados</button><p id="estado-encargados" class="table-note" role="status"></p></div>'}`;
   if (publicado) return;
   function indicarEstado() {
-    $("estado-encargados").textContent = datosImprimibles() ? "Encargados guardados. La impresión está en Validación."
-      : "Guarda los encargados para poder imprimir el picking.";
+    $("estado-encargados").textContent = encargadosGuardados() ? "Corte listo para imprimir en Validación."
+      : soloCombos ? "Confirma el corte para habilitar la impresión de combos." : "Guarda los encargados para poder imprimir.";
   }
   el.querySelectorAll("[data-assign]").forEach(item => item.addEventListener("input", () => {
     responsables.set(lineas[Number(item.dataset.assign)].key, item.value.trim());
@@ -396,10 +424,12 @@ function renderPicking() {
       await avisarModal("Faltan encargados", "Asigna un encargado a cada línea para guardar. Líneas pendientes: " + faltantes + ".");
       return;
     }
-    if (!await avisarModal("Confirmar encargados", "¿Deseas guardar los encargados de este corte?", { confirmar: true })) return;
+    const titulo = soloCombos ? "Confirmar corte de combos" : "Confirmar encargados";
+    const pregunta = soloCombos ? "¿Deseas confirmar el corte para imprimir los combos?" : "¿Deseas guardar los encargados de este corte?";
+    if (!await avisarModal(titulo, pregunta, { confirmar: true })) return;
     if (await guardarRevision({ ...corte, encargados: asignados })) {
       location.hash = "#validacion";
-      avisarModal("Cambios guardados", "Los encargados ya aparecen en Validación.");
+      avisarModal("Cambios guardados", soloCombos ? "Ya puedes imprimir los combos en Validación." : "Los encargados ya aparecen en Validación.");
     }
   });
   indicarEstado();

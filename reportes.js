@@ -41,11 +41,16 @@ function indiceColumna(headers, nombre) {
   return exacto < 0 ? "" : String(exacto);
 }
 
+function cantidadesComboEnJ(headers) {
+  return /descripcion|combo|nombre/.test(canon(headers[8])) &&
+    /^(?:cantidad(?: de combos)?|cant\.?|unidades)$/.test(canon(headers[9]));
+}
+
 function perfilReporte(headers) {
   const tiene = (...nombres) => nombres.every(nombre => indiceColumna(headers, nombre) !== "");
   if (tiene("FechaFactura", "NúmeroFactura", "CodProducto")) return "mobilvendor";
   if (tiene("fecha", "documento", "codprod", "venta_neta")) return "dinamica";
-  if (tiene("Factura", "Fecha de creación", "Combo", "Artículo")) return "combos";
+  if (tiene("Factura", "Fecha de creación") && (tiene("Combo", "Artículo") || cantidadesComboEnJ(headers))) return "combos";
   return "";
 }
 
@@ -121,8 +126,11 @@ function datosEquivalentes(fuente, fila, fecha, cantidad, decimal, libros) {
 function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosExcluidos) {
   const filas = [];
   const incidencias = [];
-  const oficial = fuente.perfil === "combos" && fuente.headers.length >= 11;
-  const indiceCantidad = oficial ? "10" : indiceColumna(fuente.headers, "Cantidad");
+  const cantidadEnJ = cantidadesComboEnJ(fuente.headers);
+  const oficial = !cantidadEnJ && fuente.perfil === "combos" && fuente.headers.length >= 11;
+  const indiceCantidad = cantidadEnJ ? "9" : oficial ? "10" : indiceColumna(fuente.headers, "Cantidad");
+  const indiceCombo = cantidadEnJ && fuente.mapeo.combo === "8" ? "" : oficial ? "8" : fuente.mapeo.combo;
+  const indiceDescripcion = cantidadEnJ ? "8" : oficial ? "9" : indiceColumna(fuente.headers, "Tipo de combo");
   const indiceArticulo = fuente.headers.findIndex((nombre, i) =>
     canon(nombre) === "cantidad de articulo" ||
     canon(nombre) === "cantidad_1" || (canon(nombre) === "cantidad" && i > Number(indiceCantidad)));
@@ -135,8 +143,8 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
     const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
     const documento = limpio(valor(fila, fuente.mapeo.documento, true));
     const codigo = limpio(valor(fila, fuente.mapeo.codigo, true));
-    const combo = limpio(valor(fila, oficial ? "8" : fuente.mapeo.combo, true));
-    const descripcion = limpio(valor(fila, oficial ? "9" : indiceColumna(fuente.headers, "Tipo de combo"), true));
+    const descripcion = limpio(valor(fila, indiceDescripcion, true));
+    const combo = limpio(valor(fila, indiceCombo, true)) || (cantidadEnJ ? descripcion : "");
     const negocio = oficial ? limpio(valor(fila, "23", true)) : "";
     const linea = oficial ? limpio(valor(fila, "19", true)) : "";
     const incidencia = motivo => incidencias.push({ tipo: "Aviso", origen: fuente.nombre, fila: fila.numero,
@@ -144,7 +152,7 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
     const cantidadArticulo = valor(fila, indiceArticulo < 0 ? "" : String(indiceArticulo));
     const claveCorte = llave([documento, combo, codigo, unidades ?? cantidad,
       cantidadNumerica(cantidadArticulo, decimal) ?? cantidadArticulo]);
-    // La tarjeta del archivo suma K. Las vistas y exportaciones usan únicamente las líneas del corte.
+    // La tarjeta suma la columna de cantidad del archivo. Las listas usan las líneas del corte.
     if (totalCombos !== null && unidades !== null) totalCombos += unidades;
     if (!dia) {
       incidencia("Fecha de creación inválida en ReporteDeCombos.");
