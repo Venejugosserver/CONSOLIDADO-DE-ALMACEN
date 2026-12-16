@@ -202,13 +202,7 @@ function renderVistaValidacion() {
   if (tab === "resumen") {
     el.innerHTML = tabla(productosDelCorte(), columnasProducto);
   } else if (tab === "combos") {
-    const combos = consolidarCombos(corte.combos);
-    el.innerHTML = tabla(combos, columnasCombo) + (combos.length
-      ? `<div class="revision-bar"><button id="print-combos" class="button primary">${drawIcon("clipboard")} Imprimir combos</button></div>` : "");
-    $("print-combos")?.addEventListener("click", () => {
-      if (!encargadosGuardados()) return mostrarAvisoImpresion();
-      imprimirLista("Lista de combos", combos, columnasImpresionCombos, [80, 20]);
-    });
+    el.innerHTML = tabla(consolidarCombos(corte.combos), columnasCombo);
   } else if (tab === "incidencias") {
     renderExclusiones(el);
   } else {
@@ -439,6 +433,7 @@ function renderControlesImpresion() {
   const contenedor = $("controles-impresion");
   if (!contenedor) return;
   const guardados = datosImprimibles();
+  const combos = consolidarCombos(corte.combos);
   const encargados = new Map((corte.encargados ?? []).map(([, nombre]) => [llave([nombre]), nombre]));
   contenedor.innerHTML = `<div class="picking-bar controles-impresion">
     <label for="print-filter">Encargado a imprimir<select id="print-filter" ${guardados ? "" : "disabled"}>
@@ -446,15 +441,22 @@ function renderControlesImpresion() {
       ${[...encargados].sort((a, b) => ordenTexto(a[1], b[1])).map(([key, nombre]) =>
         `<option value="${escapeHTML(key)}">${escapeHTML(nombre)}</option>`).join("")}
     </select></label>
-    <span id="print-wrap" class="${guardados ? "" : "requiere-guardado"}">
-      <button id="print" class="button primary" disabled>${drawIcon("clipboard")} Imprimir picking</button>
-    </span>
+    <div class="acciones-impresion">
+      <span id="print-wrap" class="${guardados ? "" : "requiere-guardado"}">
+        <button id="print" class="button primary" disabled>${drawIcon("clipboard")} Imprimir picking</button>
+      </span>
+      <button id="print-combos" class="button primary" ${combos.length ? "" : "disabled"}>${drawIcon("clipboard")} Imprimir combos</button>
+    </div>
   </div>${guardados ? "" : '<button id="aviso-impresion" class="text-button">Guarda los encargados antes de imprimir</button>'}`;
   const filtro = $("print-filter");
   const imprimir = $("print");
   filtro.addEventListener("change", () => { imprimir.disabled = !guardados || !encargados.has(filtro.value); });
   $("aviso-impresion")?.addEventListener("click", mostrarAvisoImpresion);
   if (!guardados) $("print-wrap").addEventListener("click", mostrarAvisoImpresion);
+  $("print-combos").addEventListener("click", () => {
+    if (!encargadosGuardados()) return mostrarAvisoImpresion();
+    imprimirLista("Lista de combos", combos, columnasImpresionCombos, [80, 20]);
+  });
   imprimir.addEventListener("click", () => {
     if (!datosImprimibles()) return mostrarAvisoImpresion();
     const nombre = encargados.get(filtro.value);

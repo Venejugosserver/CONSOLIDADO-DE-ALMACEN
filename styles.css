@@ -106,6 +106,7 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 .revision-bar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .revision-bar label { display: grid; gap: 5px; min-width: min(100%, 245px); }
 .unidad-destacada { font-weight: 750; }
+.acciones-impresion { display: flex; flex-wrap: wrap; gap: 8px; }
 .controles-impresion { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 15px; }
 .acciones-modal { gap: 8px; }
 #aviso-contenido:not(:empty) { margin-bottom: 15px; }
