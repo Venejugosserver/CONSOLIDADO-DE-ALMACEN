@@ -26,6 +26,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     (typeof clave === "string" && (claveHistorial.test(clave) || clave === claveVista));
   const form = $("sync-form");
   const mensaje = $("sync-message");
+  const mensajeInicio = $("sync-inicio");
   const controles = ["sync-save", "sync-publish", "sync-pull"].map($);
   let config = cargarConfig();
   let acceso = null;
@@ -57,10 +58,19 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     return acceso && config && !$("sync-clave").value && ["repo", "branch", "token"].every(campo => campos[campo] === config[campo]);
   }
 
+  function mostrarEstado(elemento, texto, error = false) {
+    elemento.hidden = !texto;
+    if (elemento.textContent !== texto) elemento.textContent = texto;
+    elemento.classList.toggle("error", error);
+  }
+
   function estado(texto, error = false) {
-    mensaje.hidden = !texto;
-    mensaje.textContent = texto;
-    mensaje.classList.toggle("error", error);
+    mostrarEstado(mensaje, texto, error);
+  }
+
+  function estadoDeCopia(texto, error = false) {
+    estado(texto, error);
+    mostrarEstado(mensajeInicio, texto, error);
   }
 
   function trabajandoConReportes() {
@@ -353,12 +363,15 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       return false;
     }
     if (!listo()) {
+      if (modo === "inicio") mostrarEstado(mensajeInicio,
+        "Configura la conexión y la clave en Administración para recuperar la copia de GitHub en este navegador.");
       if (modo === "publicar" || modo === "traer") estado("Guarda la conexión de GitHub y la clave de cifrado antes de sincronizar.", true);
       return false;
     }
     const datos = config;
     ocupado = true;
     controles.forEach(control => { control.disabled = true; });
+    if (modo === "inicio") mostrarEstado(mensajeInicio, "Buscando la copia de GitHub…");
     try {
       if (modo === "publicar" || modo === "auto") await recordarVista();
       const local = await leerDatos(datos);
@@ -370,7 +383,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       const cambióRemota = remota && remota.sha !== local.remoto?.sha;
       if (cambióRemota || (modo === "traer" && remota)) {
         if (cambiosLocales && modo !== "traer") {
-          estado("Hay una copia más reciente o sin vincular en GitHub y cambios locales pendientes. Revisa la copia con Traer copia de GitHub.", true);
+          estadoDeCopia("Hay una copia más reciente o sin vincular en GitHub y cambios locales pendientes. Revisa la copia con Traer copia de GitHub en Administración.", true);
           return false;
         }
         if (cambiosLocales && !await avisarModal("Recuperar los datos de GitHub",
@@ -382,22 +395,29 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         invalidar();
         await restaurarReportes();
         await aplicarVista(copia.registros.find(([clave]) => clave === claveVista)?.[1]);
-        estado("Se recuperaron los reportes, cortes y ajustes guardados en GitHub.");
+        estadoDeCopia("Se recuperaron los reportes, cortes y ajustes guardados en GitHub.");
       } else if (modo === "publicar" || modo === "auto") {
         const vistaEditada = modo === "publicar" && local.remoto && local.revisionVista !== (local.remoto.revisionVista ?? null);
         if (cambiosLocales || vistaEditada || (!remota && tieneDatos(local))) {
           const publicada = await publicarCopia(datos, local, remota);
           mostrarConexion(datos, rama, publicada);
-          estado("Copia cifrada publicada y verificada en " + datos.branch + " · commit " + publicada.commit.slice(0, 7) + ".");
+          estadoDeCopia("Copia cifrada publicada y verificada en " + datos.branch + " · commit " + publicada.commit.slice(0, 7) + ".");
         } else if (modo === "publicar") {
           estado(tieneDatos(local) ? "GitHub ya tiene los últimos cambios de este equipo." : "Carga los reportes antes de publicar la primera copia.");
         }
       } else if (modo === "traer") {
         estado("Aún no hay una copia en GitHub. Publica los datos desde el equipo que tiene los reportes.");
+      } else if (modo === "inicio") {
+        let aviso = "Aún no hay una copia publicada en GitHub.";
+        if (remota) aviso = cambiosLocales ? "Se conservaron tus cambios locales pendientes."
+          : "Tus reportes y cortes ya coinciden con la copia de GitHub.";
+        mostrarEstado(mensajeInicio, aviso);
       }
       return true;
     } catch (error) {
-      estado(error.message || "Falló la sincronización con GitHub.", true);
+      const texto = error.message || "Falló la sincronización con GitHub.";
+      if (modo === "inicio") estadoDeCopia("No se pudo recuperar la copia de GitHub. " + texto, true);
+      else estado(texto, true);
       return false;
     } finally {
       ocupado = false;
@@ -446,7 +466,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       ocupado = false;
       controles.forEach(control => { control.disabled = false; });
     }
-    await sincronizar("leer");
+    await sincronizar("inicio");
   });
   $("sync-publish").addEventListener("click", () => sincronizar("publicar"));
   $("sync-pull").addEventListener("click", () => sincronizar("traer"));
@@ -474,7 +494,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       // La configuración anterior es opcional.
     }
   }
-  cargaInicialReportes.then(async () => {
+  const apertura = cargaInicialReportes.then(async () => {
     try {
       if (config) {
         acceso = await operarReporte(claveDeAcceso(config), "readonly", (_, valor) => valor ?? null);
@@ -488,9 +508,12 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     } finally {
       aplicando = false;
     }
+    await sincronizar("inicio");
+  });
+  window.addEventListener("focus", async () => {
+    await apertura;
     await sincronizar("leer");
   });
-  window.addEventListener("focus", () => sincronizar("leer"));
   setInterval(async () => {
     const turno = turnoSincronizacion(new Date());
     if (!listo() || ocupado) return;

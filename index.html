@@ -10,7 +10,7 @@
 <script defer src="./reportes.js?v=9"></script>
 <script defer src="./vistas.js?v=11"></script>
 <script defer src="./app.js?v=13"></script>
-<script defer src="./sincronizacion.js?v=13"></script>
+<script defer src="./sincronizacion.js?v=14"></script>
 <script defer src="./admin.js?v=13"></script>
 </head>
 <body>
@@ -53,6 +53,7 @@
       </div>
       <p class="table-note" id="cut-reference" role="status" hidden></p>
       <p id="load-message" class="message" role="status" hidden></p>
+      <p id="sync-inicio" class="message" role="status" hidden></p>
     </section>
     <section class="panel" id="validacion" aria-labelledby="validacion-titulo" hidden>
       <div class="panel-head"><div class="heading-icon" data-icon="check"></div><div><h2 id="validacion-titulo">Validación del corte</h2><p>Revisa los productos consolidados, las ventas de combos y las incidencias.</p></div></div>
@@ -73,7 +74,7 @@
       </div>
       <section aria-labelledby="sync-title" class="sync-panel">
         <h3 id="sync-title">Sincronización de datos</h3>
-        <p class="table-note">Usa el mismo repositorio, rama y clave de cifrado en ambos equipos.</p>
+        <p class="table-note">Usa el mismo repositorio, rama y clave de cifrado en ambos equipos. La copia se recupera automáticamente al abrir o recargar la página.</p>
         <dl class="conexion-resumen" aria-label="Conexión verificada de datos">
           <div><dt>Repositorio</dt><dd id="sync-destino">Por verificar</dd></div>
           <div><dt>Rama</dt><dd id="sync-rama">Por verificar</dd></div>
