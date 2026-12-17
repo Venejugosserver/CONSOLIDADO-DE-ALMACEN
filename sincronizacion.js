@@ -34,6 +34,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   let config = cargarConfig();
   let acceso = null;
   let ocupado = false;
+  let tokenRechazado = false;
   let aplicando = false;
   let ultimoTurno = "";
   let intento = 0;
@@ -311,6 +312,41 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     return leerGitHub(datos, "", "consultar el repositorio", "No se encontró " + datos.repo + " o el token no tiene acceso.");
   }
 
+  async function verificarCuenta(datos) {
+    let cuenta;
+    try {
+      cuenta = await leerGitHub(datos, "", "validar el token de la cuenta", "GitHub no pudo identificar la cuenta.", { cuenta: true });
+    } catch (error) {
+      // Un token de instalación puede tener acceso al repositorio sin poder consultar una cuenta personal.
+      if (error.codigoHTTP === 403) return null;
+      if (error.codigoHTTP === 401) error.rechazoDeCuenta = true;
+      throw error;
+    }
+    if (typeof cuenta?.login !== "string" || !cuenta.login) throw new Error("GitHub no devolvió la cuenta asociada al token.");
+    if (datos.token === config?.token) tokenRechazado = false;
+    return cuenta.login;
+  }
+
+  async function explicar401(error, datos, cuenta) {
+    let rechazo = error;
+    if (!cuenta && !error.rechazoDeCuenta) {
+      estado("Verificando si GitHub acepta el token de la cuenta…");
+      try {
+        cuenta = await verificarCuenta(datos);
+      } catch (comprobacion) {
+        if (comprobacion.codigoHTTP !== 401) return error.message + " Usa Guardar y probar conexión para verificar el token. Tus cambios siguen en este navegador.";
+        rechazo = comprobacion;
+      }
+    }
+    if (cuenta) {
+      return "GitHub reconoció la cuenta " + cuenta + ". " + error.message +
+        " Revisa el acceso del token al repositorio y el permiso Contents de lectura y escritura. Tus cambios siguen en este navegador.";
+    }
+    if (!rechazo.rechazoDeCuenta) return error.message + " Revisa que el token tenga acceso al repositorio. Tus cambios siguen en este navegador.";
+    if (datos.token === config?.token) tokenRechazado = true;
+    return rechazo.message + " Revisa si el token venció o fue revocado. Guarda un token vigente en Administración. Tus cambios siguen en este navegador.";
+  }
+
   async function verificarRama(datos, repo) {
     const sugerencia = repo?.default_branch ? " La rama predeterminada de GitHub es «" + repo.default_branch + "»." : "";
     const rama = await leerGitHub(datos, "/branches/" + encodeURIComponent(datos.branch), "consultar la rama",
@@ -370,7 +406,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       const rama = await verificarRama(datos);
       const copia = await consultarCopia(datos, rama.commit.sha);
       if (copia?.sha === sha) return rama.commit.sha;
-    } catch {
+    } catch (error) {
+      if (error.codigoHTTP === 401) throw error;
       // La próxima sincronización volverá a comparar el archivo antes de intentar subirlo.
     }
     throw new Error("GitHub tardó demasiado o no confirmó la subida. Tus cambios siguen guardados en este navegador. Vuelve a pulsar Publicar cambios para comprobarla.");
@@ -411,7 +448,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       try {
         const publicada = await consultarCopia(datos, commit);
         if (publicada?.sha !== sha) throw new Error("La copia aún no está disponible.");
-      } catch {
+      } catch (error) {
+        if (error.codigoHTTP === 401) throw error;
         throw new Error("GitHub devolvió un commit, pero aún no pude verificar el archivo cifrado. Vuelve a pulsar Publicar cambios para comprobarlo.");
       }
     } else {
@@ -492,8 +530,10 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       }
       return true;
     } catch (error) {
-      const texto = error.message || "Falló la sincronización con GitHub.";
-      if (modo === "inicio") estadoDeCopia("No se pudo recuperar la copia de GitHub. " + texto, true);
+      const es401 = error.codigoHTTP === 401;
+      const texto = es401 ? await explicar401(error, datos) : error.message || "Falló la sincronización con GitHub.";
+      if (es401) estadoDeCopia(texto, true);
+      else if (modo === "inicio") estadoDeCopia("No se pudo recuperar la copia de GitHub. " + texto, true);
       else estado(texto, true);
       return false;
     } finally {
@@ -510,8 +550,10 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     controles.forEach(control => { control.disabled = true; });
     estado("Comprobando la conexión con GitHub…");
     const datos = leerForm();
+    let cuenta;
     try {
       validarConfiguracion(datos);
+      cuenta = await verificarCuenta(datos);
       const repo = await verificarRepositorio(datos);
       const rama = await verificarRama(datos, repo);
       const remota = await consultarCopia(datos, rama.commit.sha);
@@ -532,13 +574,16 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       localStorage.setItem(configuracionLocal, JSON.stringify(datos));
       config = datos;
       acceso = credencial;
+      tokenRechazado = false;
       $("sync-branch").value = datos.branch;
       $("sync-clave").value = "";
       $("sync-clave").placeholder = "Clave guardada en este navegador";
       ultimoTurno = "";
-      estado("Conexión y clave verificadas. La sincronización automática está activa en este navegador.");
+      const identidad = cuenta ? " con la cuenta " + cuenta : "";
+      estadoDeCopia("Conexión y clave verificadas" + identidad + ". La sincronización automática está activa en este navegador.");
     } catch (error) {
-      estado(error.message, true);
+      if (error.codigoHTTP === 401) estadoDeCopia(await explicar401(error, datos, cuenta), true);
+      else estado(error.message, true);
       return;
     } finally {
       ocupado = false;
@@ -590,11 +635,11 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   });
   window.addEventListener("focus", async () => {
     await apertura;
-    await sincronizar("leer");
+    if (!tokenRechazado) await sincronizar("leer");
   });
   setInterval(async () => {
     const turno = turnoSincronizacion(new Date());
-    if (!listo() || ocupado) return;
+    if (!listo() || ocupado || tokenRechazado) return;
     if (!turno || turno === ultimoTurno) {
       if (!document.hidden && Date.now() - ultimoSondeo >= 60000) {
         ultimoSondeo = Date.now();

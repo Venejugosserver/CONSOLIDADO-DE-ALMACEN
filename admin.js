@@ -13,9 +13,10 @@
     if (!/^[!-~]+$/.test(token)) throw new Error("Ingresa un token de acceso sin espacios.");
   }
 
-  function solicitarGitHub(datos, ruta = "", { accept = "application/vnd.github+json", tiempo = 30000, ...opciones } = {}) {
+  function solicitarGitHub(datos, ruta = "", { accept = "application/vnd.github+json", tiempo = 30000, cuenta = false, ...opciones } = {}) {
     const repo = datos.repo.split("/").map(encodeURIComponent).join("/");
-    return fetch("https://api.github.com/repos/" + repo + ruta, {
+    const destino = cuenta ? "/user" : "/repos/" + repo + ruta;
+    return fetch("https://api.github.com" + destino, {
       ...opciones,
       headers: {
         Accept: accept,
@@ -31,8 +32,16 @@
 
   function comprobarRespuesta(respuesta, accion, noExiste) {
     if (respuesta.ok) return;
-    if (respuesta.status === 401) throw new Error("GitHub rechazó el token. Revisa si es correcto y si está vigente.");
-    if (respuesta.status === 403) throw new Error("GitHub denegó el acceso al " + accion + ". Revisa el permiso Contents y el acceso del token al repositorio.");
+    if (respuesta.status === 401) {
+      const error = new Error("GitHub devolvió HTTP 401 (autenticación rechazada) al " + accion + ".");
+      error.codigoHTTP = 401;
+      throw error;
+    }
+    if (respuesta.status === 403) {
+      const error = new Error("GitHub denegó el acceso al " + accion + ". Revisa el permiso Contents y el acceso del token al repositorio.");
+      error.codigoHTTP = 403;
+      throw error;
+    }
     if (respuesta.status === 404) throw new Error(noExiste);
     if (respuesta.status === 409 || respuesta.status === 422) {
       throw new Error("GitHub rechazó el cambio. Revisa las reglas de la rama y vuelve a intentar si hubo una publicación simultánea.");

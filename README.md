@@ -32,6 +32,8 @@ Mientras la herramienta está abierta, se sincroniza cada cinco minutos de 11:50
 
 **Publicar cambios** está disponible a cualquier hora. Si GitHub tarda en confirmar una subida, la herramienta comprueba si recibió el archivo cifrado antes de volver a enviarlo. Los cortes y ajustes siguen guardados en el navegador mientras se verifica la publicación.
 
+Si GitHub devuelve **HTTP 401**, **Guardar y probar conexión** permite comprobar el token guardado. Cuando GitHub confirma que el token de la cuenta fue rechazado, se pausan los intentos automáticos en ese navegador hasta verificar la conexión de nuevo. Puedes reemplazar el token sin cambiar la frase de cifrado guardada para ese repositorio y rama.
+
 En **Administración → Maestro de clientes**, carga un Excel que incluya las hojas **MAESTRO CLIENTES** y **CLIENTE CON DOS SUCURSALES**. La herramienta conserva el archivo para usarlo en futuras validaciones.
 
 En **Maestra de clientes**, consulta la fecha seleccionada en Carga de Datos o elige otra fecha. La lista se puede buscar por cualquiera de sus datos y filtrar por chofer, estatus o día de visita. **Cerrado en guía** muestra **Sí** si hay productos incluidos en algún corte de la fecha, **Excluido** si solo hay registros excluidos y **No** si el cliente no aparece. **Ver registro** muestra los productos, las cantidades y los motivos de exclusión de las coincidencias por RIF o razón social.

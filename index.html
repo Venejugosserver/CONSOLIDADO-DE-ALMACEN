@@ -11,8 +11,8 @@
 <script defer src="./vistas.js?v=15"></script>
 <script defer src="./app.js?v=16"></script>
 <script defer src="./clientes.js?v=16"></script>
-<script defer src="./sincronizacion.js?v=17"></script>
-<script defer src="./admin.js?v=17"></script>
+<script defer src="./sincronizacion.js?v=18"></script>
+<script defer src="./admin.js?v=18"></script>
 </head>
 <body>
 <div class="layout">
@@ -100,7 +100,7 @@
             <label>Token de GitHub<input id="sync-token" type="password" autocomplete="off" required></label>
             <label>Clave de cifrado<input id="sync-clave" type="password" autocomplete="off" minlength="16" placeholder="Mínimo 16 caracteres" aria-describedby="sync-clave-ayuda"></label>
           </div>
-          <p class="table-note" id="sync-clave-ayuda">Usa un token con permiso de lectura y escritura en Contents y una frase de cifrado larga y exclusiva. Cada navegador guarda su acceso localmente.</p>
+          <p class="table-note" id="sync-clave-ayuda">Usa un token con permiso de lectura y escritura en Contents y una frase de cifrado larga y exclusiva. Cada navegador guarda su acceso localmente. <a class="sync-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">Revisar tokens en GitHub</a></p>
           <div class="github-actions">
             <button id="sync-save" class="button secondary" type="submit">Guardar y probar conexión</button>
             <button id="sync-publish" class="button primary" type="button">Publicar cambios</button>
