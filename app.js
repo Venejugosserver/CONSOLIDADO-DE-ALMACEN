@@ -8,7 +8,8 @@ const icons = {
   lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
   upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
   flask: '<path d="M9 3h6M10 3v6l-5 8a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3m-6 11h8"/>',
-  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/>'
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/>',
+  users: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m1 3a4 4 0 0 1 4 4v2"/>'
 };
 
 const $ = id => document.getElementById(id);
@@ -207,6 +208,7 @@ function mostrarMaestro(guardado) {
   const nota = $("maestro-guardado");
   nota.hidden = !guardado;
   nota.textContent = guardado ? guardado.archivo.name + " · Hojas disponibles: " + guardado.hojas.join(" y ") : "";
+  document.dispatchEvent(new Event("almacen:maestro"));
 }
 
 async function cargarMaestro(archivo) {
@@ -642,8 +644,8 @@ function unirCombos(cortes) {
       return [origen, indices.get(clave)];
     });
     return corte.combos.filter(item => item.unidades > 0).map(item => {
-      const { fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, fila, claveCorte } = item;
-      return { fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, fila, claveCorte, tipoCorte: corte.tipo,
+      const datos = Object.fromEntries(Object.entries(item).filter(([campo]) => !/^col\d+$/.test(campo)));
+      return { ...datos, tipoCorte: corte.tipo,
         ...Object.fromEntries(columnas.map(([origen, destino]) => [destino, item[origen]])) };
     });
   });

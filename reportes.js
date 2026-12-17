@@ -123,6 +123,20 @@ function datosEquivalentes(fuente, fila, fecha, cantidad, decimal, libros) {
   };
 }
 
+function camposClienteCombo(columnas) {
+  const buscar = (variantes, desde = 0) => columnas.slice(desde).find(([, nombre]) => variantes.includes(encabezado(nombre)))?.[0];
+  const articulo = columnas.findIndex(([, nombre]) => ["articulo", "codigoarticulo"].includes(encabezado(nombre)));
+  return {
+    rif: buscar(["rif", "rifcliente", "identificaciondelcliente", "identificacioncliente", "ruccliente"]),
+    cliente: buscar(["cliente", "nombrecliente", "nombredelcliente", "razonsocial"]),
+    codigoCliente: buscar(["codigocliente", "codigodelcliente", "codclie"]),
+    nombreArticulo: buscar(["descripciondearticulo", "descripciondelarticulo", "nombrearticulo"])
+      ?? (articulo >= 0 ? buscar(["descripcion"], articulo + 1) : undefined),
+    cantidadArticulo: buscar(["cantidaddearticulo", "cantidaddelarticulo", "cantidadarticulo"])
+      ?? (articulo >= 0 ? buscar(["cantidad", "cantidad1"], articulo + 1) : undefined)
+  };
+}
+
 function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosExcluidos) {
   const filas = [];
   const incidencias = [];
@@ -134,6 +148,7 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
   const indiceArticulo = fuente.headers.findIndex((nombre, i) =>
     canon(nombre) === "cantidad de articulo" ||
     canon(nombre) === "cantidad_1" || (canon(nombre) === "cantidad" && i > Number(indiceCantidad)));
+  const camposCliente = camposClienteCombo(fuente.headers.map((nombre, i) => [String(i), nombre]));
   let totalCombos = indiceCantidad === "" ? null : 0;
   let excluidos = 0;
   let excluidosPorLista = 0;
@@ -147,11 +162,14 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
     const combo = limpio(valor(fila, indiceCombo, true)) || (cantidadEnJ ? descripcion : "");
     const negocio = oficial ? limpio(valor(fila, "23", true)) : "";
     const linea = oficial ? limpio(valor(fila, "19", true)) : "";
-    const incidencia = motivo => incidencias.push({ tipo: "Aviso", origen: fuente.nombre, fila: fila.numero,
-      documento, codigo, descripcion, negocio, linea, cantidad: unidades ?? cantidad, motivo, excluido: true });
     const cantidadArticulo = valor(fila, indiceArticulo < 0 ? "" : String(indiceArticulo));
     const claveCorte = llave([documento, combo, codigo, unidades ?? cantidad,
       cantidadNumerica(cantidadArticulo, decimal) ?? cantidadArticulo]);
+    const datosCliente = Object.fromEntries(Object.entries(camposCliente).map(([campo, indice]) => [campo, limpio(valor(fila, indice, true))]));
+    datosCliente.cantidadArticulo = cantidadNumerica(valor(fila, camposCliente.cantidadArticulo), decimal);
+    const base = { fecha: dia, documento, codigo, combo, descripcion, negocio, linea, fila: fila.numero, claveCorte, unidades, ...datosCliente };
+    const incidencia = motivo => incidencias.push({ ...base, tipo: "Aviso", origen: fuente.nombre,
+      cantidad: unidades ?? cantidad, motivo, tipoRegistro: "combo", excluido: true });
     // La tarjeta suma la columna de cantidad del archivo. Las listas usan las líneas del corte.
     if (totalCombos !== null && unidades !== null) totalCombos += unidades;
     if (!dia) {
@@ -176,7 +194,7 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
       const id = /^(?:factura|datos|c[oó]digo|identificaci[oó]n|combo$|art[ií]culo$)/iu.test(header);
       return [["col" + i, id && celda?.t === "n" ? celda.w ?? celda.v : celda?.v]];
     }));
-    const registro = { ...datos, fecha: dia, documento, codigo, combo, descripcion, negocio, linea, fila: fila.numero, claveCorte, unidades };
+    const registro = { ...datos, ...base };
     if (excluidoPorLista) {
       excluidosPorLista++;
       incidencias.push({ ...registro, origen: fuente.nombre, tipo: "Aviso", cantidad: unidades,

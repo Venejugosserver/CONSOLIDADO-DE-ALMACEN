@@ -31,3 +31,5 @@ El sitio es estático y puede alojarse en GitHub Pages. Incluye SheetJS Communit
 Mientras la herramienta está abierta, se sincroniza cada cinco minutos de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela). Si hay cambios incompatibles entre equipos, se conserva la copia local y se indica que existe otra en GitHub. **Traer copia de GitHub** permite recuperarla manualmente y pide confirmación si hay cambios locales pendientes.
 
 En **Administración → Maestro de clientes**, carga un Excel que incluya las hojas **MAESTRO CLIENTES** y **CLIENTE CON DOS SUCURSALES**. La herramienta conserva el archivo para usarlo en futuras validaciones.
+
+En **Maestra de clientes**, consulta la fecha seleccionada en Carga de Datos o elige otra fecha. La lista se puede buscar por cualquiera de sus datos y filtrar por chofer, estatus o día de visita. **Cerrado en guía** muestra **Sí** si hay productos incluidos en algún corte de la fecha, **Excluido** si solo hay registros excluidos y **No** si el cliente no aparece. **Ver registro** muestra los productos, las cantidades y los motivos de exclusión de las coincidencias por RIF o razón social.

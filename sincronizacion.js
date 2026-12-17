@@ -182,6 +182,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     }
     mostrarReferencia();
     renderArchivosCargados(fuentes);
+    document.dispatchEvent(new Event("almacen:fecha-restaurada"));
   }
 
   async function empaquetar(local) {
