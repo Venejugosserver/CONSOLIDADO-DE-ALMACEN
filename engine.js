@@ -173,6 +173,7 @@ const ordenProducto = (a, b) => ordenTexto(a.negocio ?? "", b.negocio ?? "") ||
   ordenTexto(a.linea ?? "", b.linea ?? "") || ordenTexto(a.codigo ?? "", b.codigo ?? "");
 
 const codigoVisible = registro => registro.codigo || registro.alterno || registro.equivalencias?.alterno || "";
+const unirTiposCorte = (a, b) => a && b && a !== b ? "ambos" : a || b;
 
 function resumirVentas(validas, incidencias) {
   const grupos = new Map();
@@ -183,6 +184,7 @@ function resumirVentas(validas, incidencias) {
     const linea = registro.linea || "Sin línea";
     const clave = llave([codigo, unidad, empaque, negocio, linea, sublinea]);
     const grupo = grupos.get(clave) ?? { codigo, descripcion, unidad, empaque, negocio, linea, sublinea, cantidad: 0, registros: 0 };
+    if (registro.tipoCorte) grupo.tipoCorte = unirTiposCorte(grupo.tipoCorte, registro.tipoCorte);
     if (grupo.descripcion !== descripcion && canon(grupo.descripcion) !== canon(descripcion)) {
       incidencias.push({ ...registro, tipo: "Aviso", motivo: "El mismo producto tiene distintas descripciones en este grupo." });
     }

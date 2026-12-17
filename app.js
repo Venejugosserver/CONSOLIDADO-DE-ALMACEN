@@ -25,6 +25,10 @@ const tiposFuente = [
 const fuentes = [...tiposFuente];
 const requeridos = ["fecha", "documento", "codigo", "descripcion", "cantidad", "unidad", "linea"];
 const responsables = new Map();
+const encargadosPorLinea = new Map();
+const claveEncargados = "encargados-por-linea";
+const claveMaestro = "maestro-clientes";
+const hojasMaestro = ["MAESTRO CLIENTES", "CLIENTE CON DOS SUCURSALES"];
 const numero = new Intl.NumberFormat("es-VE", { maximumSignificantDigits: 15 });
 let corte = null;
 let pickingPublicado = null;
@@ -33,11 +37,14 @@ let ejemplo = false;
 let respaldoEjemplo = null;
 let restaurandoReportes = false;
 let consultandoCorte = false;
+let guardandoMaestro = false;
+let filtroArchivos = "actuales";
 let baseReportes;
 const fuentesOcupadas = new Set();
 const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día", ambos: "Mediodía y cierre" };
 const tipoSeleccionado = () => document.querySelector('input[name="cut-type"]:checked')?.value;
 const claveMediodia = fecha => "almacen.mediodia.v1:" + fecha;
+const claveArchivoCorte = (fecha, tipo, index) => `archivo-corte:${fecha}:${tipo}:${index}`;
 
 function leerMediodiaAnterior(fecha) {
   try {
@@ -78,6 +85,7 @@ function cambiarCorte() {
   invalidar();
   mensaje();
   mostrarReferencia();
+  renderArchivosCargados(fuentes);
 }
 
 function mensaje(texto = "", error = false) {
@@ -161,6 +169,73 @@ async function operarReporte(index, modo, operacion, { marcarCambios = true } = 
     tx.oncomplete = () => resolve(resultado);
     tx.onabort = () => reject(fallo ?? tx.error);
   });
+}
+
+function guardarNombresPorLinea(almacen, asignaciones) {
+  const lectura = almacen.get(claveEncargados);
+  lectura.onsuccess = () => {
+    const guardados = new Map(lectura.result ?? encargadosPorLinea);
+    for (const [linea, nombre] of asignaciones) guardados.set(linea, nombre);
+    almacen.put([...guardados], claveEncargados);
+  };
+}
+
+function cargarResponsables() {
+  responsables.clear();
+  for (const [linea, nombre] of encargadosPorLinea) responsables.set(linea, nombre);
+  for (const [linea, nombre] of corte?.encargados ?? []) responsables.set(linea, nombre);
+}
+
+async function restaurarEncargados() {
+  const pares = await operarReporte(claveEncargados, "readonly", (almacen, guardados) => {
+    if (guardados) return guardados;
+    const lectura = almacen.getAll(IDBKeyRange.bound("cortes:", "cortes:\uffff"));
+    return new Promise(resolve => {
+      lectura.onsuccess = () => resolve(lectura.result.flatMap(historial => ["mediodia", "cierre", "ambos"]
+        .flatMap(tipo => historial[tipo]?.datos.encargados ?? [])));
+    });
+  });
+  encargadosPorLinea.clear();
+  for (const [linea, nombre] of pares) encargadosPorLinea.set(linea, nombre);
+  if (!corte) {
+    cargarResponsables();
+    renderPicking();
+  }
+}
+
+function mostrarMaestro(guardado) {
+  const nota = $("maestro-guardado");
+  nota.hidden = !guardado;
+  nota.textContent = guardado ? guardado.archivo.name + " · Hojas disponibles: " + guardado.hojas.join(" y ") : "";
+}
+
+async function cargarMaestro(archivo) {
+  const entrada = $("maestro-archivo");
+  if (guardandoMaestro || restaurandoReportes) return;
+  const aviso = $("maestro-mensaje");
+  guardandoMaestro = true;
+  entrada.disabled = true;
+  aviso.hidden = true;
+  try {
+    if (!/\.(xlsx|xls|xlsm|xlsb)$/i.test(archivo.name)) throw new Error("Selecciona un archivo Excel.");
+    const libro = XLSX.read(await archivo.arrayBuffer(), { type: "array", bookSheets: true });
+    const hojas = hojasMaestro.map(nombre => libro.SheetNames.find(hoja => canon(hoja) === canon(nombre)));
+    const faltantes = hojasMaestro.filter((_, i) => !hojas[i]);
+    if (faltantes.length) throw new Error("Faltan estas hojas: " + faltantes.join(", ") + ".");
+    const guardado = { archivo, hojas, cargadoEn: new Date().toISOString() };
+    await operarReporte(claveMaestro, "readwrite", almacen => almacen.put(guardado, claveMaestro));
+    mostrarMaestro(guardado);
+    aviso.textContent = "Maestro de clientes cargado y guardado.";
+    aviso.classList.remove("error");
+  } catch (error) {
+    aviso.textContent = error.message || "No se pudo guardar el maestro de clientes.";
+    aviso.classList.add("error");
+  } finally {
+    aviso.hidden = false;
+    entrada.value = "";
+    entrada.disabled = false;
+    guardandoMaestro = false;
+  }
 }
 
 function verificarArchivoGuardado(guardado, actual) {
@@ -319,18 +394,23 @@ async function cargarArchivo(index, archivo) {
 
 async function restaurarReportes() {
   restaurandoReportes = true;
+  $("maestro-archivo").disabled = true;
   renderFuentes();
-  const resultados = await Promise.allSettled(tiposFuente.map(async (fuente, index) => {
+  const reportes = tiposFuente.map(async (fuente, index) => {
     fuentes[index] = fuente;
     const guardado = await operarReporte(index, "readonly", (_, registro) => registro);
     if (!guardado) return;
     const { archivo, id, configuracion, cargadoEn } = guardado;
     fuentes[index] = await abrirArchivo(index, archivo, id, configuracion, cargadoEn);
-  }));
+  });
+  const resultados = await Promise.allSettled([...reportes, restaurarEncargados(),
+    operarReporte(claveMaestro, "readonly", (_, guardado) => mostrarMaestro(guardado))]);
   restaurandoReportes = false;
+  $("maestro-archivo").disabled = false;
   renderFuentes();
+  const nombres = [...tiposFuente.map(fuente => fuente.nombre), "encargados por línea", "maestro de clientes"];
   const fallidos = resultados.flatMap((resultado, index) =>
-    resultado.status === "rejected" ? [tiposFuente[index].nombre] : []);
+    resultado.status === "rejected" ? [nombres[index]] : []);
   if (fallidos.length) mensaje("El navegador no permitió recuperar los archivos guardados de " + fallidos.join(", ") + ".", true);
   else if (fuentes.some(fuente => fuente.libro)) mensaje("Se recuperaron los archivos guardados en este navegador.");
 }
@@ -452,6 +532,7 @@ function validarMapeo(fuente) {
 function invalidar() {
   if (!corte) return;
   corte = null;
+  cargarResponsables();
   $("validation-body").className = "empty";
   $("validation-body").innerHTML = drawIcon("table") + "<strong>El corte requiere actualizarse</strong><p>Procesa los reportes con la configuración actual.</p>";
   renderPicking();
@@ -463,8 +544,7 @@ function invalidar() {
 function presentarCorte(resultado) {
   corte = resultado;
   tab = "detalle";
-  responsables.clear();
-  for (const [linea, nombre] of resultado.encargados ?? []) responsables.set(linea, nombre);
+  cargarResponsables();
   reiniciarRevision();
   renderCorte();
   renderPicking();
@@ -527,6 +607,11 @@ function ejecutar() {
         if (tipo === "cierre" && actual?.mediodia?.id !== registro.mediodiaId) {
           throw new Error("El mediodía cambió en otra pestaña. Vuelve a publicar el cierre.");
         }
+        fuentes.forEach((fuente, index) => {
+          const destino = claveArchivoCorte(fecha, tipo, index);
+          if (fuente.archivoLocal) almacen.put({ archivo: fuente.archivoLocal, cargadoEn: fuente.cargadoEn }, destino);
+          else almacen.delete(destino);
+        });
         almacen.put({ ...actual, [tipo]: registro }, clave);
       });
     }
@@ -556,32 +641,57 @@ function unirCombos(cortes) {
       }
       return [origen, indices.get(clave)];
     });
-    return corte.combos.filter(item => item.unidades > 0).map(({ fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, ...datos }) =>
-      ({ fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, ...Object.fromEntries(columnas.map(([origen, destino]) => [destino, datos[origen]])) }));
+    return corte.combos.filter(item => item.unidades > 0).map(item => {
+      const { fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, fila, claveCorte } = item;
+      return { fecha, documento, codigo, combo, descripcion, negocio, linea, unidades, fila, claveCorte, tipoCorte: corte.tipo,
+        ...Object.fromEntries(columnas.map(([origen, destino]) => [destino, item[origen]])) };
+    });
   });
   return { combos, columnasCombo };
 }
 
+function recuperarTiposCorte(filas, origenes, clave) {
+  const tiposPorRegistro = new Map();
+  for (const item of origenes) {
+    const id = clave(item);
+    const tipos = tiposPorRegistro.get(id) ?? [];
+    tipos.push(item.tipoCorte);
+    tiposPorRegistro.set(id, tipos);
+  }
+  return filas.map(item => {
+    const tipos = tiposPorRegistro.get(clave(item));
+    return { ...item, tipoCorte: item.tipoCorte ?? (tipos?.length > 1 ? tipos.shift() : tipos?.[0]) };
+  });
+}
+
 function consolidarCortes(fecha, { mediodia, cierre, ambos }) {
   if (!mediodia || !cierre || cierre.mediodiaId !== mediodia.id) return null;
-  const cortes = [mediodia.datos, cierre.datos];
-  const validas = cortes.flatMap(item => item.validas).filter(item => item.cantidad > 0);
-  const incidencias = cortes.flatMap(item => item.incidencias);
-  const { combos, columnasCombo } = unirCombos(cortes);
-  const totalCombos = combos.some(item => item.unidades === null) || cortes.some(item => item.totalCombos === null)
-    ? null : combos.reduce((total, item) => total + item.unidades, 0);
   const revision = llave([mediodia.id, cierre.id]);
-  if (ambos?.revision === revision) return ambos.datos;
+  if (ambos?.revision === revision && ambos.datos.versionOrigen === 1) return ambos.datos;
+  const cortes = [mediodia.datos, cierre.datos];
+  const anotar = campo => cortes.flatMap(corte => corte[campo].map(item => ({ ...item, tipoCorte: corte.tipo })));
+  const validas = anotar("validas").filter(item => item.cantidad > 0);
+  const incidencias = anotar("incidencias");
+  const { combos, columnasCombo } = unirCombos(cortes);
+  if (ambos?.revision === revision) {
+    const legado = ambos.datos;
+    const ventas = recuperarTiposCorte(legado.validas, [...validas, ...incidencias], claveVentaVisible);
+    const registrosCombo = recuperarTiposCorte(legado.combos, [...combos, ...incidencias], claveComboVisible);
+    const claveExclusion = item => llave([item.origen, item.fila, item.documento, codigoVisible(item)]);
+    return { ...legado, versionOrigen: 1, validas: ventas, combos: registrosCombo, resumen: resumirVentas(ventas, []),
+      incidencias: recuperarTiposCorte(legado.incidencias, [...incidencias, ...validas], claveExclusion) };
+  }
   const encargados = new Map([...(mediodia.datos.encargados ?? []), ...(cierre.datos.encargados ?? [])]);
   for (const [linea, nombre] of mediodia.datos.encargados ?? []) {
     const otro = (cierre.datos.encargados ?? []).find(item => item[0] === linea);
     if (otro && !iguales(otro[1], nombre)) encargados.delete(linea);
   }
-  const asignados = resumirVentas(validas, []).every(item => encargados.has(llave([item.linea])));
-  return { fecha, tipo: "ambos", revision, validas, incidencias, combos, totalCombos, columnasCombo,
+  const resumen = resumirVentas(validas, []);
+  const asignados = resumen.every(item => encargados.has(llave([item.linea])));
+  return { fecha, tipo: "ambos", versionOrigen: 1, revision, validas, incidencias, combos, columnasCombo,
     encargados: asignados ? [...encargados] : null,
     revisadas: cortes.flatMap(item => item.revisadas), usaEquivalencias: cortes.some(item => item.usaEquivalencias),
-    resumen: resumirVentas(validas, incidencias) };
+    resumen };
 }
 
 function verAmbosCortes() {
@@ -663,6 +773,14 @@ $("run").addEventListener("click", async () => {
 });
 $("ver-ambos").addEventListener("click", verAmbosCortes);
 $("demo").addEventListener("click", cargarEjemplo);
+$("archivos-cargados").querySelectorAll("[data-archivos]").forEach(boton => boton.addEventListener("click", () => {
+  filtroArchivos = boton.dataset.archivos;
+  renderArchivosCargados(fuentes);
+}));
+$("maestro-archivo").addEventListener("change", event => {
+  const archivo = event.target.files[0];
+  if (archivo) cargarMaestro(archivo);
+});
 const enlacesSecciones = [...document.querySelectorAll(".sidebar nav a")];
 
 function navegarSeccion() {

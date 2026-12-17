@@ -126,6 +126,8 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 .source-card.loaded .text-button:hover { background: #d9e8ff; }
 .archivo-resumen { margin-top: 18px; }
 .archivo-resumen h3 { font-size: 14px; }
+.archivo-cabecera { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.archivo-resumen .table-note { margin-top: 8px; }
 .archivo-resumen ul { display: grid; gap: 7px; padding: 0; margin: 8px 0 0; list-style: none; }
 .archivo-resumen li {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -136,6 +138,8 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 .archivo-resumen .button { min-height: 34px; padding: 7px 9px; }
 .revision-bar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .revision-bar label { display: grid; gap: 5px; min-width: min(100%, 245px); }
+.busqueda-validacion { display: grid; gap: 5px; width: min(100%, 420px); margin: 12px 0; }
+.ver-registro { white-space: nowrap; }
 .unidad-destacada { font-weight: 750; }
 .acciones-impresion { display: flex; flex-wrap: wrap; gap: 8px; }
 .controles-impresion { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 15px; }
@@ -144,13 +148,19 @@ dialog{border:1px solid var(--border);border-radius:14px;width:min(680px,calc(10
 
 @media print {
   .tabla-impresion { max-height: none; overflow: visible; border: 0; border-radius: 0; }
-  .tabla-impresion table { table-layout: fixed; width: 100%; font-size: 8.5pt; }
+  .tabla-impresion table { table-layout: fixed; width: 100%; font-size: 8.5pt; border-collapse: separate; border-spacing: 0; }
   .print-sheet .tabla-impresion th,
-  .print-sheet .tabla-impresion td { overflow-wrap: anywhere; padding: 4px; }
-}
-
-@media print {
+  .print-sheet .tabla-impresion td {
+    overflow-wrap: anywhere;
+    padding: 4px;
+    border: solid #777;
+    border-width: 0 1px 1px 0;
+  }
+  .print-sheet .tabla-impresion tr > :first-child { border-left-width: 1px; }
+  .print-sheet .tabla-impresion thead tr:last-child th { border-top-width: 1px; }
   .print-sheet .tabla-impresion th { overflow-wrap: normal; }
+  .print-sheet .tabla-impresion .print-heading td { border: 0; padding: 0 0 9px; }
+  .print-heading h1 { margin: 0; break-after: avoid; }
 }
 
 .requiere-guardado { cursor: pointer; }
@@ -167,7 +177,7 @@ h1, h2, h3, .brand, .button, .sidebar nav, .stat b { font-family: var(--font-mai
   background: linear-gradient(164deg, var(--azul) 0%, #122650 70%);
   padding: 28px 18px 20px;
 }
-.brand { font-weight: 800; font-size: 22px; letter-spacing: .04em; }
+.brand { font-weight: 800; font-size: clamp(17px, 1.6vw, 21px); letter-spacing: .03em; }
 .brand small { color: #d8e4ff; }
 .brand-icon {
   color: var(--azul);
@@ -198,6 +208,10 @@ h1, h2, h3, .brand, .button, .sidebar nav, .stat b { font-family: var(--font-mai
 
 main { padding: 30px clamp(18px, 3.4vw, 50px) 48px; }
 .workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(10px, 2vw, 26px);
   position: relative;
   overflow: hidden;
   margin-bottom: 22px;
@@ -231,6 +245,18 @@ main { padding: 30px clamp(18px, 3.4vw, 50px) 48px; }
   background: linear-gradient(to right, var(--amarillo) 0 40%, var(--rojo) 40% 68%, var(--celeste) 68%);
 }
 .workspace-heading > div { position: relative; z-index: 1; }
+.workspace-logo {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: clamp(62px, 8vw, 98px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  padding: 0 4px clamp(6px, .9vw, 11px);
+  background: white;
+  border-radius: 50%;
+}
 .workspace-heading p { margin-bottom: 8px; color: #e4eeff; font-size: 12px; font-weight: 700; }
 .workspace-heading h1 { font-size: clamp(26px, 3.5vw, 43px); letter-spacing: -.04em; margin: 0; }
 
@@ -263,6 +289,9 @@ main { padding: 30px clamp(18px, 3.4vw, 50px) 48px; }
 .conexion-resumen dd { margin: 5px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .sync-panel .github-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .sync-link { color: var(--azul); text-decoration: underline; }
+.maestro-panel { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 18px; }
+.maestro-panel .button { display: inline-flex; margin-top: 10px; }
+.maestro-panel:focus-within label { outline: 2px solid var(--primary); outline-offset: 3px; }
 @media (max-width: 1100px) {
   .sync-panel .github-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

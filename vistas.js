@@ -19,14 +19,16 @@ const columnasExclusion = [
   ["unidad", "Tipo de unidad"], ["cantidad", "Cantidad"], ["motivo", "Motivo"]
 ];
 const columnasFacturacion = [["origen", "Sistema"], ["documento", "Número de factura"], ["cliente", "Nombre del cliente"], ["observaciones", "Observaciones"]];
+const columnaCorte = ["corteVisible", "Corte"];
 
-let consultaDetalle = "";
+let consultaValidacion = "";
+let actualizacionArchivos = 0;
 const facturasSeleccionadas = new Set();
 const registrosSeleccionados = new Set();
 let guardandoRevision = false;
 
 function reiniciarRevision() {
-  consultaDetalle = "";
+  consultaValidacion = "";
   facturasSeleccionadas.clear();
   registrosSeleccionados.clear();
 }
@@ -42,19 +44,38 @@ function descargarBlob(blob, nombre) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function renderArchivosCargados(fuentes) {
-  const el = $("archivos-cargados");
-  const cargados = fuentes.filter(fuente => fuente.archivoLocal);
-  el.hidden = !cargados.length;
-  el.innerHTML = cargados.length ? `<h3 id="archivos-titulo">Archivos cargados</h3>
-    <ul>${cargados.map((fuente, i) => `<li>
+async function renderArchivosCargados(fuentes) {
+  const el = $("archivos-lista");
+  const actualizacion = ++actualizacionArchivos;
+  const tipo = filtroArchivos;
+  $("archivos-cargados").querySelectorAll("[data-archivos]").forEach(boton => {
+    boton.setAttribute("aria-pressed", String(boton.dataset.archivos === tipo));
+  });
+  let cargados;
+  try {
+    if (tipo === "actuales") cargados = fuentes.filter(fuente => fuente.archivoLocal);
+    else {
+      const fecha = fechaISO($("cut-date").value);
+      el.innerHTML = '<p class="table-note">Buscando archivos del corte…</p>';
+      cargados = fecha ? (await Promise.all(tiposFuente.map(async ({ nombre }, i) => {
+        const guardado = await operarReporte(claveArchivoCorte(fecha, tipo, i), "readonly", (_, dato) => dato);
+        return guardado && { nombre, archivoLocal: guardado.archivo, archivo: guardado.archivo.name, cargadoEn: guardado.cargadoEn };
+      }))).filter(Boolean) : [];
+    }
+  } catch {
+    if (actualizacion === actualizacionArchivos) el.innerHTML = '<p class="message error">No se pudieron recuperar los archivos del corte.</p>';
+    return;
+  }
+  if (actualizacion !== actualizacionArchivos) return;
+  el.innerHTML = cargados.length ? `<ul>${cargados.map((fuente, i) => `<li>
       <div><strong>${escapeHTML(fuente.archivo)}</strong>
       <small>${escapeHTML(fuente.nombre)} · ${fuente.cargadoEn
         ? escapeHTML(new Date(fuente.cargadoEn).toLocaleString("es-VE", { dateStyle: "short", timeStyle: "medium" }))
         : "Fecha de carga sin registrar"}</small></div>
       <button data-descargar-original="${i}" class="button secondary" type="button"
         aria-label="Descargar original de ${escapeHTML(fuente.nombre)}">Descargar original</button>
-    </li>`).join("")}</ul>` : "";
+    </li>`).join("")}</ul>` : `<p class="table-note">${tipo === "actuales" ? "Todavía no hay archivos en la carga actual."
+    : "No hay originales guardados para este corte en la fecha seleccionada."}</p>`;
   el.querySelectorAll("[data-descargar-original]").forEach(boton => boton.addEventListener("click", () => {
     const fuente = cargados[Number(boton.dataset.descargarOriginal)];
     descargarBlob(fuente.archivoLocal, fuente.archivo);
@@ -86,7 +107,8 @@ function tabla(filas, cols, opciones = {}) {
   }).join("") + "</tr>").join("");
   return `<div class="table-scroll${opciones.impresion ? " tabla-impresion" : ""}"><table>
     ${opciones.anchos ? `<colgroup>${opciones.anchos.map(ancho => `<col style="width:${ancho}%">`).join("")}</colgroup>` : ""}
-    <thead><tr>${encabezados}</tr></thead><tbody>${cuerpo}</tbody></table></div>`;
+    <thead>${opciones.titulo ? `<tr class="print-heading"><td colspan="${cols.length}"><h1>${escapeHTML(opciones.titulo)}</h1></td></tr>` : ""}
+    <tr>${encabezados}</tr></thead><tbody>${cuerpo}</tbody></table></div>`;
 }
 
 function agruparFacturas(lineas) {
@@ -95,6 +117,7 @@ function agruparFacturas(lineas) {
     const clave = claveFactura(item);
     const factura = documentos.get(clave) ?? { origen: item.origen, documento: item.documento, rif: item.rif, cliente: item.cliente,
       clave, negocio: item.negocio, linea: item.linea, productos: [] };
+    factura.tipoCorte = unirTiposCorte(factura.tipoCorte, item.tipoCorte);
     factura.productos.push(item);
     documentos.set(clave, factura);
   }
@@ -102,6 +125,36 @@ function agruparFacturas(lineas) {
 }
 
 const claveFactura = item => llave([item.origen, normalizarDocumento(item.documento)]);
+const claveVentaVisible = item => claveVenta({ ...item, documento: normalizarDocumento(item.documento) });
+const claveTipoCombo = item => canon(item.combo || item.descripcion);
+const claveComboVisible = item => llave([normalizarDocumento(item.documento), claveTipoCombo(item), item.codigo, item.unidades ?? item.cantidad]);
+
+function conColumnaCorte(cols) {
+  return corte.tipo === "ambos" ? [columnaCorte, ...cols] : cols;
+}
+
+function conTipoCorte(filas, identificar) {
+  const tipos = new Map();
+  if (identificar) {
+    for (const fila of filas) {
+      const clave = identificar(fila);
+      tipos.set(clave, unirTiposCorte(tipos.get(clave), fila.tipoCorte));
+    }
+  }
+  return filas.map(fila => {
+    const tipo = identificar ? tipos.get(identificar(fila)) : fila.tipoCorte;
+    const corteVisible = tipo === "ambos" ? "usado en ambos cortes"
+      : nombresCorte[tipo] ?? (corte.tipo === "ambos" ? "Corte original sin identificar" : nombresCorte[corte.tipo]);
+    return { ...fila, corteVisible };
+  });
+}
+
+function buscarEnFilas(filas, columnas, camposExtra = () => []) {
+  const consulta = canon(consultaValidacion);
+  if (!consulta) return filas;
+  return filas.filter(fila => [...columnas.map(([nombre]) => fila[nombre]), ...camposExtra(fila)]
+    .some(valor => canon(valor).includes(consulta) || (typeof valor === "number" && canon(numero.format(valor)).includes(consulta))));
+}
 
 function productosDelCorte() {
   const nombres = new Map(corte.encargados ?? []);
@@ -128,8 +181,8 @@ function mostrarAvisoImpresion() {
     ? "Completa las asignaciones en Picking por línea y pulsa Guardar encargados antes de imprimir."
     : "En Picking por línea, pulsa Guardar encargados y confirma el corte antes de imprimir los combos.");
 }
-function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
-  const productos = new Set(validas.map(item => llave([item.codigo])));
+function indicadoresCorte({ validas, revisadas, combos, tipo }) {
+  const productos = new Set(validas.map(item => llave([codigoVisible(item)])));
   const negocios = new Set(validas.map(item => canon(item.negocio)).filter(Boolean));
   const claveDocumento = claveFactura;
   const documentosIncluidos = new Set(validas.map(claveDocumento));
@@ -138,10 +191,8 @@ function indicadoresCorte({ validas, revisadas, totalCombos, tipo }) {
   return [
     [productos.size, "Productos únicos", "Códigos distintos del detalle del corte."],
     [negocios.size, "Unidades de negocio", "Unidades de negocio identificadas en el detalle del corte."],
-    [totalCombos, tipo === "ambos" ? "Total de combos de ambos cortes" : "Total de combos del archivo", totalCombos === null
-      ? "No se pudo leer la columna Cantidad de ReporteDeCombos."
-      : tipo === "ambos" ? "Suma de los combos de ambos cortes de la fecha seleccionada."
-      : "Suma de los valores numéricos de la columna de cantidad de combos del archivo original."],
+    [consolidarCombos(combos).length, tipo === "ambos" ? "Total de combos de ambos cortes" : "Total de combos del archivo",
+      "Tipos de combo distintos que aparecen en la lista."],
     [facturasExcluidas.size, "Facturas excluidas", "Documentos del día sin registros en el detalle del corte."]
   ];
 }
@@ -163,7 +214,10 @@ function renderCorte() {
     </div><div class="actions">
       <button id="export-main" class="button secondary" ${errores || !corte.validas.length ? "disabled" : ""}>Excel del corte</button>
       <button id="export-combos" class="button secondary" ${errores || !corte.combos.some(item => item.unidades > 0) ? "disabled" : ""}>Excel de combos</button>
+      <button id="export-excluidos" class="button secondary" ${registrosExcluidos().length ? "" : "disabled"}>Excel de registros excluidos</button>
     </div></div>
+    <label for="buscar-factura" class="busqueda-validacion">Buscar registro<input type="search" id="buscar-factura"
+      placeholder="Factura, cliente, producto, combo…" value="${escapeHTML(consultaValidacion)}"></label>
     <div id="vista-validacion"></div>
     <div id="controles-impresion"></div>`;
   el.querySelectorAll("[data-tab]").forEach(boton => boton.addEventListener("click", () => {
@@ -172,9 +226,14 @@ function renderCorte() {
     renderVistaValidacion();
   }));
   $("export-main").addEventListener("click", exportarCorte);
-  $("export-combos").addEventListener("click", () => exportar("ventas-combos", [
-    ["Ventas de combos", corte.combos.filter(item => item.unidades > 0).sort(ordenCombos), columnasCombo]
+  $("export-combos").addEventListener("click", exportarCombos);
+  $("export-excluidos").addEventListener("click", () => exportar("registros-excluidos", [
+    ["Registros excluidos", conTipoCorte(registrosExcluidos()), [columnaCorte, ...columnasExclusion]]
   ]));
+  $("buscar-factura").addEventListener("input", event => {
+    consultaValidacion = event.target.value;
+    renderVistaValidacion();
+  });
   renderVistaValidacion();
   renderControlesImpresion();
 }
@@ -188,8 +247,9 @@ function consolidarCombos(filas) {
   const grupos = new Map();
   for (const item of filas) {
     if (!(item.unidades > 0)) continue;
-    const clave = canon(item.combo || item.descripcion);
+    const clave = claveTipoCombo(item);
     const grupo = grupos.get(clave) ?? { ...item, unidades: 0 };
+    grupo.tipoCorte = unirTiposCorte(grupo.tipoCorte, item.tipoCorte);
     if (!grupo.descripcion && item.descripcion) grupo.descripcion = item.descripcion;
     grupo.unidades = Number((grupo.unidades + item.unidades).toPrecision(15));
     grupos.set(clave, grupo);
@@ -200,9 +260,11 @@ function consolidarCombos(filas) {
 function renderVistaValidacion() {
   const el = $("vista-validacion");
   if (tab === "resumen") {
-    el.innerHTML = tabla(productosDelCorte(), columnasProducto);
+    const cols = conColumnaCorte(columnasProducto);
+    el.innerHTML = tabla(buscarEnFilas(conTipoCorte(productosDelCorte()), cols), cols);
   } else if (tab === "combos") {
-    el.innerHTML = tabla(consolidarCombos(corte.combos), columnasCombo);
+    const cols = conColumnaCorte(columnasCombo);
+    el.innerHTML = tabla(buscarEnFilas(conTipoCorte(consolidarCombos(corte.combos)), cols), cols);
   } else if (tab === "incidencias") {
     renderExclusiones(el);
   } else {
@@ -215,61 +277,54 @@ function casilla(datos, etiqueta, marcada, habilitada = true) {
 }
 
 function renderDetalleFacturas(el) {
-  const facturas = agruparFacturas(corte.validas);
+  const cols = conColumnaCorte([
+    ["seleccion", "Seleccionar", (fila, i) => casilla("data-factura=" + i, "Seleccionar factura " + fila.documento, facturasSeleccionadas.has(fila.clave))],
+    ...columnasFactura,
+    ["accion", "Registro", (_, i) => `<button type="button" class="file-button ver-registro" data-ver-factura="${i}">Ver registro</button>`]
+  ]);
+  const facturas = conTipoCorte(agruparFacturas(corte.validas));
+  const visibles = buscarEnFilas(facturas, cols, factura => factura.productos.flatMap(item =>
+    columnasRegistro.map(([clave]) => clave === "codigo" ? codigoVisible(item) : item[clave])));
   el.innerHTML = `<div class="revision-bar">
-    <label for="buscar-factura">Buscar registro<input type="search" id="buscar-factura" placeholder="Factura, cliente, producto…" value="${escapeHTML(consultaDetalle)}"></label>
     <button id="excluir-facturas" class="button secondary">Excluir facturas seleccionadas</button>
     <p id="seleccion-facturas" class="table-note" role="status"></p>
-    </div><div id="tabla-facturas"></div>`;
+    </div><div id="tabla-facturas">${tabla(visibles, cols)}</div>`;
   const boton = $("excluir-facturas");
   const actualizarSeleccion = () => {
     boton.disabled = !facturasSeleccionadas.size || guardandoRevision;
     $("seleccion-facturas").textContent = facturasSeleccionadas.size ? numero.format(facturasSeleccionadas.size) + " seleccionadas" : "";
   };
-  const pintar = () => {
-    const consulta = canon(consultaDetalle);
-    const visibles = facturas.filter(factura => !consulta || [
-      factura.origen, factura.documento, factura.rif, factura.cliente,
-      ...factura.productos.flatMap(item => columnasRegistro.map(([clave]) => clave === "codigo" ? codigoVisible(item) : item[clave]))
-    ].some(valor => canon(valor).includes(consulta)));
-    const contenedor = $("tabla-facturas");
-    contenedor.innerHTML = tabla(visibles, [
-      ["seleccion", "Seleccionar", (fila, i) => casilla("data-factura=" + i, "Seleccionar factura " + fila.documento, facturasSeleccionadas.has(fila.clave))],
-      ...columnasFactura,
-      ["accion", "Registro", (_, i) => `<button class="text-button" data-ver-factura="${i}">Ver registro</button>`]
-    ]);
-    contenedor.querySelectorAll("[data-factura]").forEach(input => input.addEventListener("change", () => {
-      const { clave } = visibles[Number(input.dataset.factura)];
-      if (input.checked) facturasSeleccionadas.add(clave);
-      else facturasSeleccionadas.delete(clave);
-      actualizarSeleccion();
-    }));
-    contenedor.querySelectorAll("[data-ver-factura]").forEach(item => item.addEventListener("click", () => {
-      const factura = visibles[Number(item.dataset.verFactura)];
-      avisarModal("Documento " + factura.documento, factura.origen + " · " + factura.cliente, {
-        contenido: tabla(factura.productos.map(fila => ({ ...fila, codigo: codigoVisible(fila) })), columnasRegistro)
-      });
-    }));
-  };
-  $("buscar-factura").addEventListener("input", event => {
-    consultaDetalle = event.target.value;
-    pintar();
-  });
+  el.querySelectorAll("[data-factura]").forEach(input => input.addEventListener("change", () => {
+    const { clave } = visibles[Number(input.dataset.factura)];
+    if (input.checked) facturasSeleccionadas.add(clave);
+    else facturasSeleccionadas.delete(clave);
+    actualizarSeleccion();
+  }));
+  el.querySelectorAll("[data-ver-factura]").forEach(item => item.addEventListener("click", () => {
+    const factura = visibles[Number(item.dataset.verFactura)];
+    const productos = conTipoCorte(factura.productos.map(fila => ({ ...fila, codigo: codigoVisible(fila) })), claveVentaVisible);
+    avisarModal("Documento " + factura.documento, factura.origen + " · " + factura.cliente, {
+      contenido: tabla(productos, conColumnaCorte(columnasRegistro))
+    });
+  }));
   boton.addEventListener("click", excluirFacturas);
   actualizarSeleccion();
-  pintar();
+}
+
+function registrosExcluidos() {
+  return corte.incidencias.map((item, indice) => ({ ...item, codigo: codigoVisible(item), indice }))
+    .filter(item => item.excluido || item.tipo === "Error").sort(ordenProducto);
 }
 
 function renderExclusiones(el) {
-  const filas = corte.incidencias.map((item, i) => ({ ...item, codigo: codigoVisible(item), indice: i }))
-    .filter(item => item.excluido || item.tipo === "Error").sort(ordenProducto);
+  const cols = conColumnaCorte([
+    ["seleccion", "Seleccionar", item => casilla("data-excluido=" + item.indice, "Seleccionar registro " + (item.codigo || item.documento),
+      registrosSeleccionados.has(item.indice), item.reintegrable)],
+    ...columnasExclusion
+  ]);
+  const filas = buscarEnFilas(conTipoCorte(registrosExcluidos()), cols);
   el.innerHTML = `<div class="revision-bar"><button id="anadir-registros" class="button primary">Añadir al reporte</button>
-    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` +
-    tabla(filas, [
-      ["seleccion", "Seleccionar", item => casilla("data-excluido=" + item.indice, "Seleccionar registro " + (item.codigo || item.documento),
-        registrosSeleccionados.has(item.indice), item.reintegrable)],
-      ...columnasExclusion
-    ]);
+    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` + tabla(filas, cols);
   const boton = $("anadir-registros");
   boton.disabled = !registrosSeleccionados.size || guardandoRevision;
   el.querySelectorAll("[data-excluido]").forEach(input => input.addEventListener("change", () => {
@@ -285,14 +340,15 @@ function recalcularRevision(actual, validas, incidencias, combos = actual.combos
   return { ...actual, validas, incidencias, combos, resumen: resumirVentas(validas, []) };
 }
 
-async function guardarRevision(siguiente, cambioDatos = false) {
+async function guardarRevision(siguiente, cambioDatos = false, asignaciones = null) {
   if (guardandoRevision) return false;
   const anterior = corte;
   guardandoRevision = true;
   try {
-    if (!ejemplo && (anterior.idLocal || anterior.tipo === "ambos")) {
+    if (!ejemplo && (anterior?.idLocal || anterior?.tipo === "ambos")) {
       const clave = "cortes:" + anterior.fecha;
       await operarReporte(clave, "readwrite", (almacen, historial) => {
+        if (asignaciones?.length) guardarNombresPorLinea(almacen, asignaciones);
         if (anterior.tipo === "ambos") {
           const revision = llave([historial?.mediodia?.id, historial?.cierre?.id]);
           if (revision !== anterior.revision) throw new Error("Los cortes cambiaron. Abre Ver ambos cortes nuevamente.");
@@ -317,10 +373,14 @@ async function guardarRevision(siguiente, cambioDatos = false) {
             combos: mas(registro.referencia.combos, siguiente.combos.map(item => item.claveCorte))
           };
         }
-        almacen.put({ ...historial, [anterior.tipo]: actualizado }, clave);
+        almacen.put({ ...historial, ...(cambioDatos ? { ambos: undefined } : {}), [anterior.tipo]: actualizado }, clave);
       });
+    } else if (!ejemplo && asignaciones?.length) {
+      await operarReporte(claveEncargados, "readwrite", almacen => guardarNombresPorLinea(almacen, asignaciones));
     }
+    if (asignaciones?.length && !ejemplo) await restaurarEncargados();
     if (corte !== anterior) return false;
+    if (!anterior) return true;
     corte = siguiente;
     guardandoRevision = false;
     renderCorte();
@@ -381,7 +441,8 @@ function lineasDelCorte(productos) {
 function renderPicking() {
   const publicado = !corte && pickingPublicado;
   const activo = corte ?? pickingPublicado;
-  const lineas = lineasDelCorte(activo?.resumen ?? []);
+  const lineas = activo ? lineasDelCorte(activo.resumen) : [...encargadosPorLinea.keys()]
+    .map(key => ({ key, linea: JSON.parse(key)[0], productos: [] })).sort((a, b) => ordenTexto(a.linea, b.linea));
   const asignaciones = publicado ? new Map(publicado.encargados.map(([linea, nombre]) => [llave([linea]), nombre])) : responsables;
   const el = $("picking-body");
   const soloCombos = !lineas.length && corte?.combos.some(item => item.unidades > 0);
@@ -394,18 +455,23 @@ function renderPicking() {
   }
   el.className = "";
   el.innerHTML = `
-    <p class="turno-resumen"><strong>${escapeHTML(nombresCorte[activo.tipo] ?? "Corte publicado")}</strong> · ${escapeHTML(activo.fecha)}</p>
+    ${activo ? `<p class="turno-resumen"><strong>${escapeHTML(nombresCorte[activo.tipo] ?? "Corte publicado")}</strong> · ${escapeHTML(activo.fecha)}</p>`
+      : '<p class="table-note">Encargados guardados para los próximos cortes.</p>'}
     ${soloCombos ? '<p class="notice">Este corte contiene combos y no requiere asignaciones por línea. Confirma el guardado para imprimirlos.</p>' : ""}
     <div class="assign-grid">${lineas.map(({ key, linea, productos }, i) => `<label class="assignment">
-      <strong>${escapeHTML(linea)}</strong><span>${productos.length} grupos de producto</span>
+      <strong>${escapeHTML(linea)}</strong>${activo ? `<span>${productos.length} grupos de producto</span>` : ""}
       <input type="text" data-assign="${i}" aria-label="Encargado de ${escapeHTML(linea)}" placeholder="Nombre del encargado"
         value="${escapeHTML(asignaciones.get(key))}" ${publicado ? "readonly" : ""}>
     </label>`).join("")}</div>
     ${publicado ? "" : '<div class="revision-bar"><button id="guardar-encargados" class="button primary">Guardar encargados</button><p id="estado-encargados" class="table-note" role="status"></p></div>'}`;
   if (publicado) return;
   function indicarEstado() {
-    $("estado-encargados").textContent = encargadosGuardados() ? "Corte listo para imprimir en Validación."
-      : soloCombos ? "Confirma el corte para habilitar la impresión de combos." : "Guarda los encargados para poder imprimir.";
+    let texto = "Guarda los encargados para poder imprimir.";
+    if (!activo) texto = lineas.some(({ key }) => responsables.get(key) !== encargadosPorLinea.get(key))
+      ? "Pulsa Guardar encargados para confirmar los cambios." : "";
+    else if (encargadosGuardados()) texto = "Corte listo para imprimir en Validación.";
+    else if (soloCombos) texto = "Confirma el corte para habilitar la impresión de combos.";
+    $("estado-encargados").textContent = texto;
   }
   el.querySelectorAll("[data-assign]").forEach(item => item.addEventListener("input", () => {
     responsables.set(lineas[Number(item.dataset.assign)].key, item.value.trim());
@@ -420,11 +486,17 @@ function renderPicking() {
       return;
     }
     const titulo = soloCombos ? "Confirmar corte de combos" : "Confirmar encargados";
-    const pregunta = soloCombos ? "¿Deseas confirmar el corte para imprimir los combos?" : "¿Deseas guardar los encargados de este corte?";
+    const pregunta = soloCombos ? "¿Deseas confirmar el corte para imprimir los combos?" : "¿Deseas guardar los encargados por línea?";
+    const corteActual = corte;
     if (!await avisarModal(titulo, pregunta, { confirmar: true })) return;
-    if (await guardarRevision({ ...corte, encargados: asignados })) {
-      location.hash = "#validacion";
-      avisarModal("Cambios guardados", soloCombos ? "Ya puedes imprimir los combos en Validación." : "Los encargados ya aparecen en Validación.");
+    if (corte !== corteActual) return avisarModal("El corte cambió", "Vuelve a revisar los encargados antes de guardarlos.");
+    if (await guardarRevision(corte ? { ...corte, encargados: asignados } : null, false, asignados)) {
+      let aviso = "Los encargados quedaron disponibles para próximos cortes.";
+      if (corte) {
+        location.hash = "#validacion";
+        aviso = soloCombos ? "Ya puedes imprimir los combos en Validación." : "Los encargados ya aparecen en Validación.";
+      }
+      avisarModal("Cambios guardados", aviso);
     }
   });
   indicarEstado();
@@ -472,8 +544,7 @@ function imprimirLista(titulo, filas, cols, anchos) {
   // La caja de margen se repite en cada página sin ocupar espacio de la tabla.
   $("print-page-style").textContent = `@page { size: letter portrait; margin: 14mm 11mm 17mm;
     @bottom-center { content: ${JSON.stringify(pie)}; font: 9pt sans-serif; } }`;
-  $("print-area").innerHTML = `<section class="print-sheet"><h1>${escapeHTML(titulo)}</h1>
-    ${tabla(filas, cols, { impresion: true, anchos })}</section>`;
+  $("print-area").innerHTML = `<section class="print-sheet">${tabla(filas, cols, { impresion: true, anchos, titulo })}</section>`;
   window.print();
 }
 
@@ -493,12 +564,21 @@ function exportarCorte() {
   const cols = corte.usaEquivalencias
     ? [...columnasDinamica.map(campo => [campo, campo]), ["origen", "Origen"], ["fila", "Fila"]]
     : [...columnas(Object.keys(campos)), ["origen", "Origen"], ["fila", "Fila"]];
-  const detalle = [...corte.validas].sort(ordenProducto).map(item => {
+  const detalle = conTipoCorte([...corte.validas].sort(ordenProducto), claveVentaVisible).map(item => {
     if (!corte.usaEquivalencias) return { ...item, codigo: codigoVisible(item) };
     const basico = Object.fromEntries(Object.entries(camposDinamica).map(([comun, columna]) => [columna, item[comun]]));
-    return { ...basico, ...item.equivalencias, codprod: codigoVisible(item), origen: item.origen, fila: item.fila };
+    return { ...basico, ...item.equivalencias, codprod: codigoVisible(item), origen: item.origen, fila: item.fila, corteVisible: item.corteVisible };
   });
-  exportar("corte", [["Por producto", productosDelCorte(), columnasProducto], ["Detalle", detalle, cols]]);
+  exportar("corte", [["Por producto", conTipoCorte(productosDelCorte()), conColumnaCorte(columnasProducto)],
+    ["Detalle", detalle, conColumnaCorte(cols)]]);
+}
+
+function exportarCombos() {
+  const cols = conColumnaCorte(columnasCombo);
+  const detalle = corte.combos.filter(item => item.unidades > 0).sort(ordenCombos);
+  const hojas = [["Ventas de combos", conTipoCorte(detalle, claveComboVisible), cols]];
+  if (corte.tipo === "ambos") hojas.push(["Por tipo de combo", conTipoCorte(consolidarCombos(detalle)), cols]);
+  exportar("ventas-combos", hojas);
 }
 
 function exportar(nombre, hojas) {

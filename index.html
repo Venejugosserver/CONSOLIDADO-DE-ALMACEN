@@ -4,19 +4,19 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#223a82">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=13">
+<link rel="stylesheet" href="./styles.css?v=15">
 <script defer src="./vendor/xlsx.full.min.js"></script>
-<script defer src="./engine.js?v=8"></script>
+<script defer src="./engine.js?v=15"></script>
 <script defer src="./reportes.js?v=9"></script>
-<script defer src="./vistas.js?v=11"></script>
-<script defer src="./app.js?v=13"></script>
-<script defer src="./sincronizacion.js?v=14"></script>
+<script defer src="./vistas.js?v=15"></script>
+<script defer src="./app.js?v=15"></script>
+<script defer src="./sincronizacion.js?v=15"></script>
 <script defer src="./admin.js?v=13"></script>
 </head>
 <body>
 <div class="layout">
   <aside class="sidebar">
-    <a class="brand" href="#inicio"><span class="brand-icon" data-icon="box"></span><span>NEXUS<small>Venejugos · Almacén</small></span></a>
+    <a class="brand" href="#inicio"><span class="brand-icon" data-icon="box"></span><span>VENEJUGOS<small>Almacén y Despacho</small></span></a>
     <nav aria-label="Secciones">
       <a class="active" href="#inicio" aria-current="page"><span data-icon="grid"></span> Carga de Datos</a>
       <a href="#validacion"><span data-icon="check"></span> Validación</a>
@@ -29,6 +29,7 @@
   <main>
     <header class="workspace-heading">
       <div><p>Operaciones · Venejugos</p><h1>Consolidado de almacén</h1></div>
+      <img class="workspace-logo" src="./assets/logo-venejugos.png" width="98" height="98" alt="Venejugos">
     </header>
     <section class="panel" id="inicio" aria-labelledby="carga-titulo">
       <div class="panel-head">
@@ -37,7 +38,17 @@
         <button id="demo" class="button secondary"><span data-icon="flask"></span> Probar con datos de ejemplo</button>
       </div>
       <div class="source-grid" id="sources"></div>
-      <section id="archivos-cargados" class="archivo-resumen" aria-labelledby="archivos-titulo" hidden></section>
+      <section id="archivos-cargados" class="archivo-resumen" aria-labelledby="archivos-titulo">
+        <div class="archivo-cabecera">
+          <h3 id="archivos-titulo">Archivos cargados</h3>
+          <div class="tabs" role="group" aria-label="Archivos por corte">
+            <button type="button" data-archivos="actuales" aria-pressed="true">Carga actual</button>
+            <button type="button" data-archivos="mediodia" aria-pressed="false">Mediodía</button>
+            <button type="button" data-archivos="cierre" aria-pressed="false">Cierre del día</button>
+          </div>
+        </div>
+        <div id="archivos-lista" aria-live="polite"></div>
+      </section>
       <div class="settings">
         <label>Fecha del corte<input type="date" id="cut-date" required></label>
         <fieldset class="turno-corte">
@@ -70,7 +81,7 @@
     <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
       <div class="panel-head">
         <div class="heading-icon" data-icon="upload"></div>
-        <div><h2 id="admin-title">Administración de GitHub</h2><p>Publica y recupera los datos del corte en distintos equipos.</p></div>
+        <div><h2 id="admin-title">Administración</h2><p>Sincroniza los cortes y carga el maestro de clientes.</p></div>
       </div>
       <section aria-labelledby="sync-title" class="sync-panel">
         <h3 id="sync-title">Sincronización de datos</h3>
@@ -97,6 +108,15 @@
           <p id="sync-message" class="message" role="status" hidden></p>
           <p class="table-note"><a id="sync-link" class="sync-link" target="_blank" rel="noopener" hidden>Ver copia cifrada en GitHub</a></p>
         </form>
+      </section>
+      <section aria-labelledby="maestro-titulo" class="maestro-panel">
+        <h3 id="maestro-titulo">Maestro de clientes</h3>
+        <p class="table-note" id="maestro-hojas">El Excel debe incluir las hojas MAESTRO CLIENTES y CLIENTE CON DOS SUCURSALES.</p>
+        <label class="button secondary" for="maestro-archivo">Cargar maestro de clientes</label>
+        <input class="file-input" type="file" id="maestro-archivo" accept=".xlsx,.xls,.xlsm,.xlsb"
+          aria-label="Cargar maestro de clientes" aria-describedby="maestro-hojas">
+        <p class="table-note" id="maestro-guardado" hidden></p>
+        <p class="message" id="maestro-mensaje" role="status" hidden></p>
       </section>
     </section>
   </main>

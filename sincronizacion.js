@@ -21,9 +21,12 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   const claveRevision = "sync:revision";
   const claveRevisionVista = "sync:revision-vista";
   const claveHistorial = /^cortes:\d{4}-\d{2}-\d{2}$/;
+  const claveArchivoGuardado = /^archivo-corte:\d{4}-\d{2}-\d{2}:(mediodia|cierre):[0-3]$/;
   const claveLegada = /^almacen\.mediodia\.v1:\d{4}-\d{2}-\d{2}$/;
-  const esDato = clave => (Number.isInteger(clave) && clave >= 0 && clave < tiposFuente.length) ||
-    (typeof clave === "string" && (claveHistorial.test(clave) || clave === claveVista));
+  const esArchivo = clave => (Number.isInteger(clave) && clave >= 0 && clave < tiposFuente.length) ||
+    (typeof clave === "string" && (claveArchivoGuardado.test(clave) || clave === claveMaestro));
+  const esDato = clave => esArchivo(clave) || (typeof clave === "string" &&
+    (claveHistorial.test(clave) || clave === claveVista || clave === claveEncargados));
   const form = $("sync-form");
   const mensaje = $("sync-message");
   const mensajeInicio = $("sync-inicio");
@@ -74,7 +77,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
   }
 
   function trabajandoConReportes() {
-    return restaurandoReportes || consultandoCorte || fuentesOcupadas.size > 0 || guardandoRevision || ejemplo;
+    return restaurandoReportes || consultandoCorte || fuentesOcupadas.size > 0 || guardandoRevision || guardandoMaestro || ejemplo;
   }
 
   function vistaActual() {
@@ -178,11 +181,12 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       }
     }
     mostrarReferencia();
+    renderArchivosCargados(fuentes);
   }
 
   async function empaquetar(local) {
     const registros = await Promise.all(local.registros.map(async ([clave, item]) => {
-      if (!Number.isInteger(clave)) return [clave, item];
+      if (!esArchivo(clave)) return [clave, item];
       const { archivo, ...resto } = item;
       return [clave, { ...resto, archivo: {
         nombre: archivo.name, tipo: archivo.type, modificado: archivo.lastModified,
@@ -207,14 +211,14 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     const validos = Array.isArray(registros) && registros.every(item => {
       if (!Array.isArray(item) || item.length !== 2 || !esDato(item[0]) || claves.has(item[0]) || !item[1]) return false;
       claves.add(item[0]);
-      return !Number.isInteger(item[0]) || typeof item[1].archivo?.nombre === "string" && typeof item[1].archivo.bytes === "string";
+      return !esArchivo(item[0]) || typeof item[1].archivo?.nombre === "string" && typeof item[1].archivo.bytes === "string";
     });
     if (version !== 1 || !validos || !Array.isArray(referencias) || referencias.some(item => !Array.isArray(item) ||
       item.length !== 2 || !claveLegada.test(item[0]) || typeof item[1] !== "string")) {
       throw new Error("El archivo de GitHub no tiene el formato de copia esperado.");
     }
     return { referencias, registros: registros.map(([clave, item]) => {
-      if (!Number.isInteger(clave)) return [clave, item];
+      if (!esArchivo(clave)) return [clave, item];
       const { archivo, ...resto } = item;
       return [clave, { ...resto, archivo: new File([decodificar(archivo.bytes)], archivo.nombre,
         { type: archivo.tipo, lastModified: archivo.modificado }) }];
