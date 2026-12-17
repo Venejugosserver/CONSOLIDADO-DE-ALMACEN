@@ -106,6 +106,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     return "sync:destino:cifrado:" + llave([datos.repo]) + ":" + datos.branch;
   }
 
+  const clavePendiente = datos => identificador(datos) + ":pendiente";
+
   async function leerDatos(datos) {
     const db = await abrirBaseReportes();
     return new Promise((resolve, reject) => {
@@ -123,6 +125,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
           revision: mapa.get(claveRevision) ?? null,
           revisionVista: mapa.get(claveRevisionVista) ?? null,
           remoto: mapa.get(identificador(datos)) ?? null,
+          pendiente: mapa.get(clavePendiente(datos)) ?? null,
           referencias
         });
       };
@@ -282,30 +285,45 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     throw new Error("La clave no coincide con la copia cifrada. Escribe la misma clave del primer equipo y guarda la conexión.");
   }
 
-  async function verificarRepositorio(datos) {
-    const respuesta = await solicitarGitHub(datos);
-    comprobarRespuesta(respuesta, "consultar el repositorio", "No se encontró " + datos.repo + " o el token no tiene acceso.");
-    return respuesta.json();
+  const esperaAgotada = error => error?.name === "TimeoutError" || error?.name === "AbortError";
+  const falloDeRed = error => esperaAgotada(error) || error instanceof TypeError;
+  const respuestaTemporal = respuesta => [500, 502, 503, 504].includes(respuesta.status);
+
+  async function leerGitHub(datos, destino, accion, noExiste, { admitirAusencia = false, ...opciones } = {}) {
+    for (let intento = 0; intento < 2; intento++) {
+      try {
+        const respuesta = await solicitarGitHub(datos, destino, opciones);
+        if (admitirAusencia && respuesta.status === 404) return null;
+        if (respuestaTemporal(respuesta) && intento === 0) continue;
+        comprobarRespuesta(respuesta, accion, noExiste);
+        return await respuesta.json();
+      } catch (error) {
+        if (!falloDeRed(error)) throw error;
+        if (intento === 1) {
+          const motivo = esperaAgotada(error) ? "Se agotó el tiempo de espera" : "No se pudo conectar con GitHub";
+          throw new Error(motivo + " al " + accion + ". Tus cambios siguen guardados en este navegador.");
+        }
+      }
+    }
+  }
+
+  function verificarRepositorio(datos) {
+    return leerGitHub(datos, "", "consultar el repositorio", "No se encontró " + datos.repo + " o el token no tiene acceso.");
   }
 
   async function verificarRama(datos, repo) {
-    const respuesta = await solicitarGitHub(datos, "/branches/" + encodeURIComponent(datos.branch));
-    const sugerencia = repo.default_branch ? " La rama predeterminada de GitHub es «" + repo.default_branch + "»." : "";
-    comprobarRespuesta(respuesta, "consultar la rama",
+    const sugerencia = repo?.default_branch ? " La rama predeterminada de GitHub es «" + repo.default_branch + "»." : "";
+    const rama = await leerGitHub(datos, "/branches/" + encodeURIComponent(datos.branch), "consultar la rama",
       "No se pudo abrir la rama «" + datos.branch + "» de " + datos.repo + "." + sugerencia);
-    const rama = await respuesta.json();
     const sha = rama.commit?.sha;
     if (!/^[a-f0-9]{40}$/i.test(sha ?? "")) throw new Error("GitHub no devolvió un commit para la rama seleccionada.");
     return rama;
   }
 
   async function consultarCopia(datos, commit) {
-    const respuesta = await solicitarGitHub(datos, ruta + "?ref=" + encodeURIComponent(commit), {
-      accept: "application/vnd.github.object+json"
-    });
-    if (respuesta.status === 404) return null;
-    comprobarRespuesta(respuesta, "buscar la copia", "No se encontró la copia.");
-    const existente = await respuesta.json();
+    const existente = await leerGitHub(datos, ruta + "?ref=" + encodeURIComponent(commit), "consultar la copia en GitHub",
+      "No se encontró la copia.", { accept: "application/vnd.github.object+json", admitirAusencia: true });
+    if (!existente) return null;
     if (existente.type !== "file" || !/^[a-f0-9]{40}$/i.test(existente.sha)) throw new Error("La copia en GitHub no es un archivo válido.");
     return existente;
   }
@@ -321,9 +339,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
 
   async function descargarArchivo(datos, remota) {
     if (remota.encoding === "base64" && remota.content) return decodificar(remota.content);
-    const respuesta = await solicitarGitHub(datos, "/git/blobs/" + remota.sha, { tiempo: 90000 });
-    comprobarRespuesta(respuesta, "descargar la copia", "No se pudo recuperar el contenido de la copia.");
-    const blob = await respuesta.json();
+    const blob = await leerGitHub(datos, "/git/blobs/" + remota.sha, "descargar la copia cifrada",
+      "No se pudo recuperar el contenido de la copia.", { tiempo: 180000 });
     return decodificar(blob.content);
   }
 
@@ -332,27 +349,75 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     return desempaquetar(await descifrarCopia(datos, cabecera, acceso));
   }
 
-  async function publicarCopia(datos, local, remota) {
-    const bytes = await cifrarCopia(datos, await empaquetar(local));
-    const respuesta = await solicitarGitHub(datos, ruta, { method: "PUT", tiempo: 90000, body: JSON.stringify({
+  async function shaBlobGit(bytes) {
+    // Git identifica el blob como SHA-1 de su encabezado y su contenido cifrado.
+    const blob = new Blob(["blob " + bytes.length + "\0", bytes]);
+    const hash = await crypto.subtle.digest("SHA-1", await blob.arrayBuffer());
+    return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  function marcarPublicada(datos, copia) {
+    return operarReporte(clavePendiente(datos), "readwrite", (almacen, pendiente) => {
+      if (pendiente?.sha !== copia.sha) return;
+      almacen.put(copia, identificador(datos));
+      almacen.delete(clavePendiente(datos));
+    }, { marcarCambios: false });
+  }
+
+  async function comprobarSiLlego(datos, sha) {
+    estado("Comprobando si GitHub recibió la copia cifrada…");
+    try {
+      const rama = await verificarRama(datos);
+      const copia = await consultarCopia(datos, rama.commit.sha);
+      if (copia?.sha === sha) return rama.commit.sha;
+    } catch {
+      // La próxima sincronización volverá a comparar el archivo antes de intentar subirlo.
+    }
+    throw new Error("GitHub tardó demasiado o no confirmó la subida. Tus cambios siguen guardados en este navegador. Vuelve a pulsar Publicar cambios para comprobarla.");
+  }
+
+  async function enviarCopia(datos, bytes, remota) {
+    const megas = bytes.length / (1024 * 1024);
+    const tiempo = Math.min(600000, 120000 + Math.ceil(megas) * 20000);
+    estado("Subiendo la copia cifrada a GitHub (" + numero.format(Math.round(megas * 10) / 10) + " MB)…");
+    const cuerpo = JSON.stringify({
       message: "Actualiza la copia cifrada de almacén",
       branch: datos.branch,
       content: base64(bytes),
       ...(remota ? { sha: remota.sha } : {})
-    }) });
-    comprobarRespuesta(respuesta, "publicar la copia", "El token no permite escribir en la rama seleccionada.");
-    const resultado = await respuesta.json();
-    const sha = resultado.content?.sha;
-    const commit = resultado.commit?.sha;
-    if (![sha, commit].every(valor => /^[a-f0-9]{40}$/i.test(valor ?? ""))) {
-      throw new Error("GitHub no confirmó el commit de la copia cifrada.");
+    });
+    try {
+      const respuesta = await solicitarGitHub(datos, ruta, { method: "PUT", tiempo, body: cuerpo });
+      if (respuestaTemporal(respuesta)) return null;
+      comprobarRespuesta(respuesta, "publicar la copia", "El token no permite escribir en la rama seleccionada.");
+      return await respuesta.json();
+    } catch (error) {
+      if (falloDeRed(error) || error instanceof SyntaxError) return null;
+      throw error;
     }
-    const publicada = await consultarCopia(datos, commit);
-    if (publicada?.sha !== sha) {
-      throw new Error("GitHub devolvió un commit, pero aún no pude verificar el archivo cifrado. Usa Traer copia para comprobarlo.");
+  }
+
+  async function publicarCopia(datos, local, remota) {
+    estado("Preparando y cifrando los reportes y cortes…");
+    const bytes = await cifrarCopia(datos, await empaquetar(local));
+    const sha = await shaBlobGit(bytes);
+    const pendiente = { sha, revision: local.revision, revisionVista: local.revisionVista };
+    const clave = clavePendiente(datos);
+    await operarReporte(clave, "readwrite", almacen => almacen.put(pendiente, clave), { marcarCambios: false });
+    const resultado = await enviarCopia(datos, bytes, remota);
+    let commit = resultado?.commit?.sha;
+    if (resultado?.content?.sha === sha && /^[a-f0-9]{40}$/i.test(commit ?? "")) {
+      estado("Verificando la copia guardada en GitHub…");
+      try {
+        const publicada = await consultarCopia(datos, commit);
+        if (publicada?.sha !== sha) throw new Error("La copia aún no está disponible.");
+      } catch {
+        throw new Error("GitHub devolvió un commit, pero aún no pude verificar el archivo cifrado. Vuelve a pulsar Publicar cambios para comprobarlo.");
+      }
+    } else {
+      commit = await comprobarSiLlego(datos, sha);
     }
-    await operarReporte(identificador(datos), "readwrite", almacen =>
-      almacen.put({ sha, revision: local.revision, revisionVista: local.revisionVista }, identificador(datos)), { marcarCambios: false });
+    await marcarPublicada(datos, pendiente);
     return { sha, commit };
   }
 
@@ -377,13 +442,19 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     ocupado = true;
     controles.forEach(control => { control.disabled = true; });
     if (modo === "inicio") mostrarEstado(mensajeInicio, "Buscando la copia de GitHub…");
+    if (modo === "publicar" || modo === "auto" || modo === "traer") estado("Consultando la copia en GitHub…");
     try {
       if (modo === "publicar" || modo === "auto") await recordarVista();
       const local = await leerDatos(datos);
-      const repo = await verificarRepositorio(datos);
-      const rama = await verificarRama(datos, repo);
+      const rama = await verificarRama(datos);
       const remota = await consultarCopia(datos, rama.commit.sha);
       mostrarConexion(datos, rama, remota);
+      const confirmada = remota && remota.sha === local.pendiente?.sha;
+      if (confirmada) {
+        await marcarPublicada(datos, local.pendiente);
+        local.remoto = local.pendiente;
+        estadoDeCopia("Copia cifrada publicada y verificada en " + datos.branch + " · commit " + rama.commit.sha.slice(0, 7) + ".");
+      }
       const cambiosLocales = local.remoto ? local.revision !== local.remoto.revision : tieneDatos(local);
       const cambióRemota = remota && remota.sha !== local.remoto?.sha;
       if (cambióRemota || (modo === "traer" && remota)) {
@@ -393,6 +464,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         }
         if (cambiosLocales && !await avisarModal("Recuperar los datos de GitHub",
           "Esta acción reemplaza los archivos, cortes y ajustes locales por la copia de GitHub. ¿Deseas continuar?", { confirmar: true })) return false;
+        if (modo !== "leer") estado("Descargando la copia cifrada de GitHub…");
         const copia = await descargarCopia(datos, remota);
         if (trabajandoConReportes()) throw new Error("Termina la operación local antes de recuperar los datos de GitHub.");
         aplicando = true;
@@ -407,12 +479,12 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
           const publicada = await publicarCopia(datos, local, remota);
           mostrarConexion(datos, rama, publicada);
           estadoDeCopia("Copia cifrada publicada y verificada en " + datos.branch + " · commit " + publicada.commit.slice(0, 7) + ".");
-        } else if (modo === "publicar") {
+        } else if (!confirmada) {
           estado(tieneDatos(local) ? "GitHub ya tiene los últimos cambios de este equipo." : "Carga los reportes antes de publicar la primera copia.");
         }
       } else if (modo === "traer") {
         estado("Aún no hay una copia en GitHub. Publica los datos desde el equipo que tiene los reportes.");
-      } else if (modo === "inicio") {
+      } else if (modo === "inicio" && !confirmada) {
         let aviso = "Aún no hay una copia publicada en GitHub.";
         if (remota) aviso = cambiosLocales ? "Se conservaron tus cambios locales pendientes."
           : "Tus reportes y cortes ya coinciden con la copia de GitHub.";
@@ -436,6 +508,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     if (ocupado) return;
     ocupado = true;
     controles.forEach(control => { control.disabled = true; });
+    estado("Comprobando la conexión con GitHub…");
     const datos = leerForm();
     try {
       validarConfiguracion(datos);
@@ -530,7 +603,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       return;
     }
     if (Date.now() < intento) return;
-    intento = Date.now() + 30000;
     if (await sincronizar("auto")) ultimoTurno = turno;
+    else intento = Date.now() + 30000;
   }, 15000);
 }

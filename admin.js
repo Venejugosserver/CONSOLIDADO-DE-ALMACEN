@@ -13,7 +13,7 @@
     if (!/^[!-~]+$/.test(token)) throw new Error("Ingresa un token de acceso sin espacios.");
   }
 
-  function solicitarGitHub(datos, ruta = "", { accept = "application/vnd.github+json", tiempo = 15000, ...opciones } = {}) {
+  function solicitarGitHub(datos, ruta = "", { accept = "application/vnd.github+json", tiempo = 30000, ...opciones } = {}) {
     const repo = datos.repo.split("/").map(encodeURIComponent).join("/");
     return fetch("https://api.github.com/repos/" + repo + ruta, {
       ...opciones,
