@@ -25,12 +25,12 @@ El sitio es estático y puede alojarse en GitHub Pages. Incluye SheetJS Communit
 ## Sincronización entre dispositivos
 
 1. En **Administración**, usa el repositorio público `Venejugosserver/CONSOLIDADO-DE-ALMACEN` y la rama `main`. Ingresa un token con permiso de lectura y escritura en **Contents** para este repositorio y una frase de cifrado exclusiva de al menos 16 caracteres. Pulsa **Guardar y probar conexión**. Cada navegador conserva su token y su acceso de cifrado localmente.
-2. Tras publicar el corte de **Mediodía** y guardar los encargados, pulsa **Publicar cambios** en **Administración**. Guarda los archivos originales, los mapeos, los cortes, las asignaciones y el maestro de clientes en `almacen-sync/copia-v2.bin`. GitHub recibe el archivo cifrado y la herramienta muestra el enlace al commit una vez que verifica la copia.
-3. En el segundo equipo, guarda la conexión con la misma rama y frase de cifrado. La copia se recupera automáticamente al guardar la conexión, abrir la aplicación o recargar la página. **Carga de Datos** muestra el resultado. Cada equipo puede usar su propio token con acceso al repositorio.
+2. Selecciona la fecha en **Carga de Datos** y pulsa **Publicar cambios** en **Administración**. La publicación incluye el maestro, los archivos de la carga actual con sus mapeos y horas de carga, y las exclusiones y reincorporaciones manuales de ese día. Los resultados se reconstruyen con esos mismos archivos y la referencia de Mediodía cuando corresponda.
+3. En el segundo equipo, abre **Conexión de este dispositivo** y guarda la misma rama y frase. Para consultar basta con la frase. La copia se recupera al guardar la conexión, abrir la aplicación o recargar la página. Usa **Traer copia de GitHub** para comprobar manualmente la última publicación.
 
 Mientras la herramienta está abierta, se sincroniza cada cinco minutos de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela). Si hay cambios incompatibles entre equipos, se conserva la copia local y se indica que existe otra en GitHub. **Traer copia de GitHub** permite recuperarla manualmente y pide confirmación si hay cambios locales pendientes.
 
-**Publicar cambios** está disponible a cualquier hora. Si GitHub tarda en confirmar una subida, la herramienta comprueba si recibió el archivo cifrado antes de volver a enviarlo. Los cortes y ajustes siguen guardados en el navegador mientras se verifica la publicación.
+**Publicar cambios** está disponible a cualquier hora. La herramienta cifra la jornada y la publica en bloques dentro de un solo commit. Si se pierde la confirmación, comprueba el commit antes de volver a subir. El archivo diario en GitHub corresponde a la última jornada publicada. Los históricos y las asignaciones permanecen en el navegador donde se guardaron.
 
 Si GitHub devuelve **HTTP 401**, **Guardar y probar conexión** permite comprobar el token guardado. Cuando GitHub confirma que el token de la cuenta fue rechazado, se pausan los intentos automáticos en ese navegador hasta verificar la conexión de nuevo. Puedes reemplazar el token sin cambiar la frase de cifrado guardada para ese repositorio y rama.
 

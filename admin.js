@@ -10,7 +10,7 @@
     if (!branch || /[\s\x00-\x1f~^:?*\[\\]/.test(branch) || branch.includes("..") || branch.includes("@{")) {
       throw new Error("Escribe un nombre de rama válido.");
     }
-    if (!/^[!-~]+$/.test(token)) throw new Error("Ingresa un token de acceso sin espacios.");
+    if (token && !/^[!-~]+$/.test(token)) throw new Error("Ingresa un token de acceso sin espacios.");
   }
 
   function solicitarGitHub(datos, ruta = "", { accept = "application/vnd.github+json", tiempo = 30000, cuenta = false, ...opciones } = {}) {
@@ -20,7 +20,7 @@
       ...opciones,
       headers: {
         Accept: accept,
-        Authorization: "Bearer " + datos.token,
+        ...(datos.token ? { Authorization: "Bearer " + datos.token } : {}),
         "X-GitHub-Api-Version": "2022-11-28",
         ...(opciones.body ? { "Content-Type": "application/json" } : {})
       },

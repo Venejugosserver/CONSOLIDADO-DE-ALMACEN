@@ -46,6 +46,14 @@ const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día", ambos: 
 const tipoSeleccionado = () => document.querySelector('input[name="cut-type"]:checked')?.value;
 const claveMediodia = fecha => "almacen.mediodia.v1:" + fecha;
 const claveArchivoCorte = (fecha, tipo, index) => `archivo-corte:${fecha}:${tipo}:${index}`;
+const relojDeCarga = new Intl.DateTimeFormat("es-VE", { dateStyle: "short", timeStyle: "medium", timeZone: "America/Caracas" });
+const fechaHoraDeCarga = instante => Number.isFinite(Date.parse(instante))
+  ? `<time datetime="${escapeHTML(instante)}">${escapeHTML(relojDeCarga.format(new Date(instante)))}</time>` : "Fecha de carga sin registrar";
+const firmaArchivosCorte = archivos => tiposFuente.map((_, i) => {
+  const fuente = archivos[i];
+  const archivo = fuente?.archivoLocal ?? fuente?.archivo;
+  return archivo ? [archivo.name, archivo.size, fuente.cargadoEn ?? null] : null;
+});
 
 function leerMediodiaAnterior(fecha) {
   try {
@@ -63,6 +71,12 @@ function historialCortes(fecha) {
   return operarReporte("cortes:" + fecha, "readonly", (_, registro) => registro ?? {});
 }
 
+function referenciaDelMediodia(fecha, historial) {
+  return historial.referenciaCompartida?.datos ?? historial.mediodia?.referencia ?? leerMediodiaAnterior(fecha);
+}
+
+const idDelMediodia = historial => historial?.referenciaCompartida ? historial.referenciaCompartida.id : historial?.mediodia?.id;
+
 async function mostrarReferencia(fecha = $("cut-date").value) {
   const nota = $("cut-reference");
   const tipo = tipoSeleccionado();
@@ -70,7 +84,7 @@ async function mostrarReferencia(fecha = $("cut-date").value) {
   if (nota.hidden) return;
   let mediodia;
   try {
-    mediodia = (await historialCortes(fecha)).mediodia?.referencia ?? leerMediodiaAnterior(fecha);
+    mediodia = referenciaDelMediodia(fecha, await historialCortes(fecha));
   } catch {
     mediodia = leerMediodiaAnterior(fecha);
   }
@@ -104,6 +118,7 @@ function renderFuentes() {
       <article class="source-card ${fuente.libro ? "loaded" : ""}" aria-busy="${ocupada}">
         <div class="source-title"><span class="source-icon">${drawIcon("table")}</span><div><h3>${fuente.nombre}</h3><p>${fuente.nota}</p></div></div>
         <p class="file-name">${fuente.libro ? escapeHTML(fuente.archivo) : "Excel o CSV · .xlsx, .xls, .csv"}</p>
+        ${fuente.archivoLocal ? `<p class="source-hint">Cargado ${fechaHoraDeCarga(fuente.cargadoEn)}</p>` : ""}
         <div class="actions"><input class="file-input" type="file" id="source-${index}" accept=".xlsx,.xls,.csv" aria-label="Cargar ${fuente.nombre}" ${deshabilitado}>
         <label class="file-button" for="source-${index}">${fuente.libro ? "Cambiar archivo" : "Elegir archivo"}</label>
         ${fuente.libro ? `<button class="text-button" data-map="${index}" ${deshabilitado}>Configurar</button>` : ""}
@@ -567,6 +582,28 @@ async function consultarCorte(accion) {
   }
 }
 
+function calcularCorteDeArchivos(archivos, fecha, tipo, decimal, mediodia, ajustes) {
+  const resultado = procesarCorte({ fuentes: archivos.slice(0, 2), catalogo: archivos[2], fecha,
+    decimal, mediodia, exclusiones: archivos[3]?.libro ? archivos[3] : null });
+  const referencia = tipo === "mediodia" ? {
+    ventas: contarRepeticiones([...resultado.validas, ...resultado.marcadas].map(claveVenta)),
+    combos: contarRepeticiones(resultado.combos.map(item => item.claveCorte))
+  } : null;
+  const datos = aplicarAjustesManuales({ ...resultado, tipo, encargados: null,
+    columnasCombo: archivos[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []),
+    usaEquivalencias: archivos.slice(0, 2).some(fuente => fuente.equivalencias) }, ajustes);
+  if (referencia) {
+    const incluirReintegrados = (guardados, activos) => {
+      const conteo = new Map(guardados);
+      for (const [clave, cantidad] of contarRepeticiones(activos)) conteo.set(clave, Math.max(conteo.get(clave) ?? 0, cantidad));
+      return [...conteo];
+    };
+    referencia.ventas = incluirReintegrados(referencia.ventas, datos.validas.map(claveVenta));
+    referencia.combos = incluirReintegrados(referencia.combos, datos.combos.map(item => item.claveCorte));
+  }
+  return { datos, referencia };
+}
+
 function ejecutar() {
   const fecha = $("cut-date").value;
   const tipo = tipoSeleccionado();
@@ -584,29 +621,25 @@ function ejecutar() {
   return consultarCorte(async () => {
     const guardados = ejemplo ? {} : await historialCortes(fecha);
     const mediodia = tipo === "cierre" && !ejemplo
-      ? guardados.mediodia?.referencia ?? leerMediodiaAnterior(fecha) : null;
+      ? referenciaDelMediodia(fecha, guardados) : null;
     if (tipo === "cierre" && !mediodia) {
       return mensaje("Para publicar el cierre, primero publica el mediodía de esta fecha o recupéralo desde Administración con Traer copia de GitHub.", true);
     }
-    const resultado = procesarCorte({ fuentes: fuentes.slice(0, 2), catalogo: fuentes[2], fecha,
-      decimal: $("decimal").value, mediodia, exclusiones: fuentes[3].libro ? fuentes[3] : null });
-    const guardable = !ejemplo && !resultado.incidencias.some(item => item.tipo === "Error");
-    const datos = { ...resultado, tipo, encargados: null, columnasCombo: fuentes[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []),
-      usaEquivalencias: fuentes.slice(0, 2).some(fuente => fuente.equivalencias) };
+    const ajustes = ajustesManualesDelCorte(guardados, tipo);
+    const decimal = $("decimal").value;
+    const { datos, referencia } = calcularCorteDeArchivos(fuentes, fecha, tipo, decimal, mediodia, ajustes);
+    const guardable = !ejemplo && !datos.incidencias.some(item => item.tipo === "Error");
     if (guardable) {
-      const registro = { id: crypto.randomUUID(), datos };
+      const registro = { id: crypto.randomUUID(), datos, decimal, archivos: firmaArchivosCorte(fuentes) };
       datos.idLocal = registro.id;
       if (tipo === "mediodia") {
-        registro.referencia = {
-          ventas: contarRepeticiones([...resultado.validas, ...resultado.marcadas].map(claveVenta)),
-          combos: contarRepeticiones(resultado.combos.map(item => item.claveCorte))
-        };
+        registro.referencia = referencia;
       } else {
-        registro.mediodiaId = guardados.mediodia?.id;
+        registro.mediodiaId = idDelMediodia(guardados);
       }
       const clave = "cortes:" + fecha;
       await operarReporte(clave, "readwrite", (almacen, actual) => {
-        if (tipo === "cierre" && actual?.mediodia?.id !== registro.mediodiaId) {
+        if (tipo === "cierre" && idDelMediodia(actual) !== registro.mediodiaId) {
           throw new Error("El mediodía cambió en otra pestaña. Vuelve a publicar el cierre.");
         }
         fuentes.forEach((fuente, index) => {
@@ -614,7 +647,8 @@ function ejecutar() {
           if (fuente.archivoLocal) almacen.put({ archivo: fuente.archivoLocal, cargadoEn: fuente.cargadoEn }, destino);
           else almacen.delete(destino);
         });
-        almacen.put({ ...actual, [tipo]: registro }, clave);
+        almacen.put({ ...actual, ...(tipo === "mediodia" ? { referenciaCompartida: undefined } : {}),
+          ajustesManuales: { ...actual?.ajustesManuales, [tipo]: ajustes }, [tipo]: registro }, clave);
       });
     }
     presentarCorte(datos);
@@ -666,7 +700,7 @@ function recuperarTiposCorte(filas, origenes, clave) {
   });
 }
 
-function consolidarCortes(fecha, { mediodia, cierre, ambos }) {
+function consolidarCortes(fecha, { mediodia, cierre, ambos, ajustesManuales }) {
   if (!mediodia || !cierre || cierre.mediodiaId !== mediodia.id) return null;
   const revision = llave([mediodia.id, cierre.id]);
   if (ambos?.revision === revision && ambos.datos.versionOrigen === 1) return ambos.datos;
@@ -690,10 +724,11 @@ function consolidarCortes(fecha, { mediodia, cierre, ambos }) {
   }
   const resumen = resumirVentas(validas, []);
   const asignados = resumen.every(item => encargados.has(llave([item.linea])));
-  return { fecha, tipo: "ambos", versionOrigen: 1, revision, validas, incidencias, combos, columnasCombo,
+  const resultado = { fecha, tipo: "ambos", versionOrigen: 1, revision, validas, incidencias, combos, columnasCombo,
     encargados: asignados ? [...encargados] : null,
     revisadas: cortes.flatMap(item => item.revisadas), usaEquivalencias: cortes.some(item => item.usaEquivalencias),
     resumen };
+  return aplicarAjustesManuales(resultado, ajustesManuales?.ambos);
 }
 
 function verAmbosCortes() {

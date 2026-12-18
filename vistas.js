@@ -69,9 +69,7 @@ async function renderArchivosCargados(fuentes) {
   if (actualizacion !== actualizacionArchivos) return;
   el.innerHTML = cargados.length ? `<ul>${cargados.map((fuente, i) => `<li>
       <div><strong>${escapeHTML(fuente.archivo)}</strong>
-      <small>${escapeHTML(fuente.nombre)} · ${fuente.cargadoEn
-        ? escapeHTML(new Date(fuente.cargadoEn).toLocaleString("es-VE", { dateStyle: "short", timeStyle: "medium" }))
-        : "Fecha de carga sin registrar"}</small></div>
+      <small>${escapeHTML(fuente.nombre)} · ${fechaHoraDeCarga(fuente.cargadoEn)}</small></div>
       <button data-descargar-original="${i}" class="button secondary" type="button"
         aria-label="Descargar original de ${escapeHTML(fuente.nombre)}">Descargar original</button>
     </li>`).join("")}</ul>` : `<p class="table-note">${tipo === "actuales" ? "Todavía no hay archivos en la carga actual."
@@ -340,7 +338,59 @@ function recalcularRevision(actual, validas, incidencias, combos = actual.combos
   return { ...actual, validas, incidencias, combos, resumen: resumirVentas(validas, []) };
 }
 
-async function guardarRevision(siguiente, cambioDatos = false, asignaciones = null) {
+const motivoManual = "Factura excluida manualmente.";
+const claveFilaManual = item => llave([
+  item.tipoCorte, item.tipoRegistro === "combo" || !item.origen ? "ReporteDeCombos" : item.origen,
+  normalizarDocumento(item.documento), codigoVisible(item), item.combo, item.unidades ?? item.cantidad, item.unidad, item.empaque
+]);
+
+function ajustesManualesDelCorte(historial = {}, tipo) {
+  if (historial.ajustesManuales?.[tipo]) return historial.ajustesManuales[tipo];
+  const excluidas = historial[tipo]?.datos?.incidencias.filter(item => item.motivo === motivoManual) ?? [];
+  return excluidas.length ? [{ accion: "excluir-filas", filas: contarRepeticiones(excluidas.map(claveFilaManual)) }] : [];
+}
+
+function aplicarAjustesManuales(datos, ajustes) {
+  let actual = datos;
+  for (const ajuste of ajustes ?? []) {
+    if (ajuste.accion === "excluir-facturas") {
+      const seleccion = new Set(ajuste.facturas);
+      const coincidencias = actual.validas.filter(item => seleccion.has(claveFactura(item)));
+      const facturasCombos = new Set(coincidencias.filter(item => item.origen === "Mobilvendor").map(item => normalizarDocumento(item.documento)));
+      actual = excluirFilasDelCorte(actual, coincidencias, actual.combos.filter(item => facturasCombos.has(normalizarDocumento(item.documento))));
+    } else if (ajuste.accion === "excluir-filas") {
+      const firmas = new Map(ajuste.filas);
+      actual = excluirFilasDelCorte(actual, actual.validas.filter(item => yaProcesada(firmas, claveFilaManual(item))),
+        actual.combos.filter(item => yaProcesada(firmas, claveFilaManual(item))));
+    } else if (ajuste.accion === "restaurar-filas") {
+      const firmas = new Map(ajuste.filas);
+      actual = restaurarFilasDelCorte(actual, actual.incidencias.filter(item =>
+        item.reintegrable && item.cantidad > 0 && yaProcesada(firmas, claveFilaManual(item))));
+    }
+  }
+  return actual;
+}
+
+function excluirFilasDelCorte(actual, ventas, combos) {
+  const retiradas = new Set([...ventas, ...combos]);
+  return recalcularRevision(actual, actual.validas.filter(item => !retiradas.has(item)), [
+    ...actual.incidencias,
+    ...ventas.map(item => ({ ...item, tipo: "Aviso", excluido: true, reintegrable: true, motivo: motivoManual })),
+    ...combos.map(item => ({ ...item, origen: "ReporteDeCombos", cantidad: item.unidades, tipo: "Aviso",
+      excluido: true, reintegrable: true, tipoRegistro: "combo", motivo: motivoManual }))
+  ], actual.combos.filter(item => !retiradas.has(item)));
+}
+
+function restaurarFilasDelCorte(actual, recuperar) {
+  const ventas = recuperar.filter(item => item.tipoRegistro !== "combo");
+  const combos = recuperar.filter(item => item.tipoRegistro === "combo");
+  const seleccion = new Set(recuperar);
+  const limpiarRegistro = ({ tipo, motivo, excluido, reintegrable, tipoRegistro, ...item }) => item;
+  return recalcularRevision(actual, [...actual.validas, ...ventas.map(limpiarRegistro)],
+    actual.incidencias.filter(item => !seleccion.has(item)), [...actual.combos, ...combos.map(limpiarRegistro)]);
+}
+
+async function guardarRevision(siguiente, ajuste = null, asignaciones = null) {
   if (guardandoRevision) return false;
   const anterior = corte;
   guardandoRevision = true;
@@ -349,16 +399,18 @@ async function guardarRevision(siguiente, cambioDatos = false, asignaciones = nu
       const clave = "cortes:" + anterior.fecha;
       await operarReporte(clave, "readwrite", (almacen, historial) => {
         if (asignaciones?.length) guardarNombresPorLinea(almacen, asignaciones);
+        const ajustesManuales = ajuste ? { ...historial?.ajustesManuales,
+          [anterior.tipo]: [...ajustesManualesDelCorte(historial, anterior.tipo), ajuste] } : historial?.ajustesManuales;
         if (anterior.tipo === "ambos") {
           const revision = llave([historial?.mediodia?.id, historial?.cierre?.id]);
           if (revision !== anterior.revision) throw new Error("Los cortes cambiaron. Abre Ver ambos cortes nuevamente.");
-          almacen.put({ ...historial, ambos: { revision, datos: siguiente } }, clave);
+          almacen.put({ ...historial, ajustesManuales, ambos: { revision, datos: siguiente } }, clave);
           return;
         }
         const registro = historial?.[anterior.tipo];
         if (registro?.id !== anterior.idLocal) throw new Error("El corte cambió en otra pestaña. Vuelve a publicarlo.");
         const actualizado = { ...registro, datos: siguiente };
-        if (cambioDatos && anterior.tipo === "mediodia") {
+        if (ajuste && anterior.tipo === "mediodia") {
           actualizado.id = crypto.randomUUID();
           siguiente.idLocal = actualizado.id;
           const mas = (guardadas, actuales) => {
@@ -373,7 +425,8 @@ async function guardarRevision(siguiente, cambioDatos = false, asignaciones = nu
             combos: mas(registro.referencia.combos, siguiente.combos.map(item => item.claveCorte))
           };
         }
-        almacen.put({ ...historial, ...(cambioDatos ? { ambos: undefined } : {}), [anterior.tipo]: actualizado }, clave);
+        almacen.put({ ...historial, ajustesManuales, ...(ajuste ? { ambos: undefined } : {}),
+          ...(ajuste && anterior.tipo === "mediodia" ? { referenciaCompartida: undefined } : {}), [anterior.tipo]: actualizado }, clave);
       });
     } else if (!ejemplo && asignaciones?.length) {
       await operarReporte(claveEncargados, "readwrite", almacen => guardarNombresPorLinea(almacen, asignaciones));
@@ -399,32 +452,20 @@ async function guardarRevision(siguiente, cambioDatos = false, asignaciones = nu
 async function excluirFacturas() {
   const seleccion = new Set(facturasSeleccionadas);
   if (!seleccion.size || guardandoRevision) return;
-  const excluidas = corte.validas.filter(item => seleccion.has(claveFactura(item)));
-  const facturasCombos = new Set(excluidas.filter(item => item.origen === "Mobilvendor").map(item => normalizarDocumento(item.documento)));
-  const combosExcluidos = corte.combos.filter(item => facturasCombos.has(normalizarDocumento(item.documento)));
-  const indicesCombos = new Set(combosExcluidos);
-  const cambio = recalcularRevision(corte, corte.validas.filter(item => !seleccion.has(claveFactura(item))), [
-    ...corte.incidencias,
-    ...excluidas.map(item => ({ ...item, tipo: "Aviso", excluido: true, reintegrable: true, motivo: "Factura excluida manualmente." })),
-    ...combosExcluidos.map(item => ({ ...item, origen: "ReporteDeCombos", cantidad: item.unidades, tipo: "Aviso",
-      excluido: true, reintegrable: true, tipoRegistro: "combo", motivo: "Factura excluida manualmente." }))
-  ], corte.combos.filter(item => !indicesCombos.has(item)));
+  const ajuste = { accion: "excluir-facturas", facturas: [...seleccion] };
+  const cambio = aplicarAjustesManuales(corte, [ajuste]);
   facturasSeleccionadas.clear();
-  if (!await guardarRevision(cambio, true)) for (const clave of seleccion) facturasSeleccionadas.add(clave);
+  if (!await guardarRevision(cambio, ajuste)) for (const clave of seleccion) facturasSeleccionadas.add(clave);
 }
 
 async function restaurarRegistros() {
   if (!registrosSeleccionados.size || guardandoRevision) return;
   const seleccion = new Set(registrosSeleccionados);
   const recuperar = corte.incidencias.filter((item, i) => seleccion.has(i) && item.reintegrable && item.cantidad > 0);
-  const ventas = recuperar.filter(item => item.tipoRegistro !== "combo");
-  const combos = recuperar.filter(item => item.tipoRegistro === "combo");
-  const seleccionados = new Set(recuperar);
-  const limpiarRegistro = ({ tipo, motivo, excluido, reintegrable, tipoRegistro, ...item }) => item;
-  const cambio = recalcularRevision(corte, [...corte.validas, ...ventas.map(limpiarRegistro)],
-    corte.incidencias.filter(item => !seleccionados.has(item)), [...corte.combos, ...combos.map(limpiarRegistro)]);
+  const cambio = restaurarFilasDelCorte(corte, recuperar);
+  const ajuste = { accion: "restaurar-filas", filas: contarRepeticiones(recuperar.map(claveFilaManual)) };
   registrosSeleccionados.clear();
-  if (!await guardarRevision(cambio, true)) for (const indice of seleccion) registrosSeleccionados.add(indice);
+  if (!await guardarRevision(cambio, ajuste)) for (const indice of seleccion) registrosSeleccionados.add(indice);
 }
 
 function lineasDelCorte(productos) {
@@ -490,7 +531,7 @@ function renderPicking() {
     const corteActual = corte;
     if (!await avisarModal(titulo, pregunta, { confirmar: true })) return;
     if (corte !== corteActual) return avisarModal("El corte cambió", "Vuelve a revisar los encargados antes de guardarlos.");
-    if (await guardarRevision(corte ? { ...corte, encargados: asignados } : null, false, asignados)) {
+    if (await guardarRevision(corte ? { ...corte, encargados: asignados } : null, null, asignados)) {
       let aviso = "Los encargados quedaron disponibles para próximos cortes.";
       if (corte) {
         location.hash = "#validacion";

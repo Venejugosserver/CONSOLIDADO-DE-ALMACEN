@@ -4,15 +4,15 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#223a82">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=16">
+<link rel="stylesheet" href="./styles.css?v=19">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=15"></script>
 <script defer src="./reportes.js?v=16"></script>
-<script defer src="./vistas.js?v=15"></script>
-<script defer src="./app.js?v=16"></script>
+<script defer src="./vistas.js?v=19"></script>
+<script defer src="./app.js?v=19"></script>
 <script defer src="./clientes.js?v=16"></script>
-<script defer src="./sincronizacion.js?v=18"></script>
-<script defer src="./admin.js?v=18"></script>
+<script defer src="./sincronizacion.js?v=19"></script>
+<script defer src="./admin.js?v=19"></script>
 </head>
 <body>
 <div class="layout">
@@ -87,29 +87,24 @@
       </div>
       <section aria-labelledby="sync-title" class="sync-panel">
         <h3 id="sync-title">Sincronización de datos</h3>
-        <p class="table-note">Usa el mismo repositorio, rama y clave de cifrado en ambos equipos. La copia se recupera automáticamente al abrir o recargar la página.</p>
-        <dl class="conexion-resumen" aria-label="Conexión verificada de datos">
-          <div><dt>Repositorio</dt><dd id="sync-destino">Por verificar</dd></div>
-          <div><dt>Rama</dt><dd id="sync-rama">Por verificar</dd></div>
-          <div><dt>Copia en GitHub</dt><dd id="sync-copia">Por verificar</dd></div>
-        </dl>
+        <p class="table-note">Publica el maestro de clientes, los archivos cargados y los ajustes manuales de la fecha seleccionada.</p>
         <form id="sync-form" autocomplete="off">
-          <div class="github-fields">
-            <label>Repositorio<input id="sync-repo" value="Venejugosserver/CONSOLIDADO-DE-ALMACEN" readonly></label>
-            <label>Rama<input id="sync-branch" value="main" spellcheck="false" required></label>
-            <label>Token de GitHub<input id="sync-token" type="password" autocomplete="off" required></label>
-            <label>Clave de cifrado<input id="sync-clave" type="password" autocomplete="off" minlength="16" placeholder="Mínimo 16 caracteres" aria-describedby="sync-clave-ayuda"></label>
-          </div>
-          <p class="table-note" id="sync-clave-ayuda">Usa un token con permiso de lectura y escritura en Contents y una frase de cifrado larga y exclusiva. Cada navegador guarda su acceso localmente. <a class="sync-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">Revisar tokens en GitHub</a></p>
           <div class="github-actions">
-            <button id="sync-save" class="button secondary" type="submit">Guardar y probar conexión</button>
             <button id="sync-publish" class="button primary" type="button">Publicar cambios</button>
             <button id="sync-pull" class="button secondary" type="button">Traer copia de GitHub</button>
           </div>
-          <p class="table-note">Publicación automática cada 5 minutos, de 11:50 a 13:00 y de 14:30 a 15:30 (hora de Venezuela), mientras la herramienta esté abierta.</p>
-          <p class="table-note">Puedes usar Publicar cambios a cualquier hora. Las copias grandes pueden tardar varios minutos.</p>
           <p id="sync-message" class="message" role="status" hidden></p>
-          <p class="table-note"><a id="sync-link" class="sync-link" target="_blank" rel="noopener" hidden>Ver copia cifrada en GitHub</a></p>
+          <details id="sync-conexion" class="sync-conexion" open>
+            <summary>Conexión de este dispositivo</summary>
+            <p class="table-note">Venejugosserver/CONSOLIDADO-DE-ALMACEN</p>
+            <div class="github-fields">
+              <label>Rama<input id="sync-branch" value="main" spellcheck="false" required></label>
+              <label>Token para publicar<input id="sync-token" type="password" autocomplete="off"></label>
+              <label>Frase para proteger datos<input id="sync-clave" type="password" autocomplete="off" minlength="16" placeholder="Mínimo 16 caracteres" aria-describedby="sync-clave-ayuda"></label>
+            </div>
+            <p class="table-note" id="sync-clave-ayuda">La frase protege los datos en el repositorio público. En otro dispositivo usa la misma frase. Para consultar, deja el token vacío.</p>
+            <button id="sync-save" class="button secondary" type="submit">Guardar y probar conexión</button>
+          </details>
         </form>
       </section>
       <section aria-labelledby="maestro-titulo" class="maestro-panel">

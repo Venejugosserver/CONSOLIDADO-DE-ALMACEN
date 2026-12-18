@@ -278,17 +278,11 @@ main { padding: 30px clamp(18px, 3.4vw, 50px) 48px; }
 .stat:nth-child(4) { border-top-color: var(--rojo); }
 .message.error, .notice.error { border-left: 3px solid var(--rojo); }
 
-.conexion-resumen {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 14px 0;
-}
-.conexion-resumen div { padding: 10px 12px; border-radius: 8px; background: #eef4ff; }
-.conexion-resumen dt { font-size: 12px; color: var(--muted); }
-.conexion-resumen dd { margin: 5px 0 0; font-weight: 700; overflow-wrap: anywhere; }
-.sync-panel .github-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.sync-link { color: var(--azul); text-decoration: underline; }
+.sync-panel .github-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sync-conexion { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.sync-conexion summary { cursor: pointer; font-weight: 650; }
+.sync-conexion #sync-save { margin-top: 10px; }
+.source-card.loaded .source-hint { color: var(--dark-text); }
 .maestro-panel { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 18px; }
 .maestro-panel .button { display: inline-flex; margin-top: 10px; }
 .maestro-panel:focus-within label { outline: 2px solid var(--primary); outline-offset: 3px; }
@@ -327,5 +321,5 @@ main { padding: 30px clamp(18px, 3.4vw, 50px) 48px; }
   .workspace-heading { margin-bottom: 14px; }
 }
 @media (max-width: 560px) {
-  .conexion-resumen, .sync-panel .github-fields { grid-template-columns: minmax(0, 1fr); }
+  .sync-panel .github-fields { grid-template-columns: minmax(0, 1fr); }
 }
