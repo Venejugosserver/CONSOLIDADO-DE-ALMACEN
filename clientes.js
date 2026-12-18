@@ -15,12 +15,30 @@
   };
   const columnas = [
     ["rif", "RIF"], ["cliente", "Cliente (razón social)"], ["asesor", "Asesor actual"], ["dia", "Día de visita"],
-    ["zona", "Zona"], ["direccion", "Dirección"], ["estatus", "Estatus"], ["telefono", "Teléfono"], ["chofer", "Chofer"]
+    ["zona", "ZONA / Dirección", fila => `<span class="cliente-zona">${escapeHTML(fila.zona)}</span>` +
+      (fila.direccion ? `<small class="cliente-direccion">${escapeHTML(fila.direccion)}</small>` : ""),
+      fila => [fila.zona, fila.direccion].filter(Boolean).join(" / ")],
+    ["estatus", "Estatus"], ["telefono", "Teléfono"], ["chofer", "Chofer"]
   ];
-  const filtros = [["chofer", "Todos los choferes"], ["estatus", "Todos los estatus"], ["dia", "Todos los días"]];
-  const porPagina = 75;
+  const opcionesEstatus = [["activos", "Activos"], ["inactivos", "Inactivos"]];
+  const opcionesGuia = [["si", "Sí"], ["no", "No"], ["excluido", "Excluido"]];
+  const filtros = new Map([
+    ["chofer", { titulo: "Chofer", sinValor: "Sin chofer" }],
+    ["estatus", { titulo: "Estatus", opcionesFijas: opcionesEstatus }],
+    ["dia", { titulo: "Día de visita", sinValor: "Sin día de visita" }],
+    ["cerrado", { titulo: "Cerrado en guía", opcionesFijas: opcionesGuia }]
+  ].map(([campo, filtro]) => [campo, { ...filtro, seleccion: null, opciones: new Map() }]));
+  const estadosInactivos = new Set(["inactivo", "cambio de razon social", "riesgo financiero", "cerrado"]);
+  const diasSemana = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+  const diasPorNombre = new Map(diasSemana.flatMap((dia, indice) => [[canon(dia), indice], [canon(dia).slice(0, 3), indice]]));
+  const estadoRuta = { fuera: "Fuera de ruta", en: "En guía" };
   const seccion = $("clientes");
   const contenedor = $("clientes-tabla");
+  const contenido = $("clientes-contenido");
+  const pantalla = $("clientes-pantalla");
+  const ampliar = $("clientes-ampliar");
+  const selectores = $("clientes-selectores");
+  const buscador = $("clientes-buscar");
   const fechaEntrada = $("clientes-fecha");
   const nota = $("clientes-nota");
   let fechaConsulta = null;
@@ -29,7 +47,8 @@
   let filas = [];
   let visibles = [];
   let contexto = "";
-  let pagina = 0;
+  let filtroRuta = "";
+  let posicionAlVolver;
 
   const rifCliente = dato => {
     const id = encabezado(dato);
@@ -199,56 +218,126 @@
     return resultado;
   }
 
-  function valoresFiltro(fila, campo) {
+  function diasDeVisita(valor) {
+    const texto = canon(valor);
+    if (/^(?:diario|todos los dias)$/.test(texto)) return diasSemana.map((_, i) => i);
+    const palabras = texto.match(/[a-z]+/g) ?? [];
+    if (palabras.length === 3 && palabras[1] === "a" && diasPorNombre.has(palabras[0]) && diasPorNombre.has(palabras[2])) {
+      const inicio = diasPorNombre.get(palabras[0]);
+      const fin = diasPorNombre.get(palabras[2]);
+      return Array.from({ length: ((fin - inicio + 7) % 7) + 1 }, (_, i) => (inicio + i) % 7);
+    }
+    return [...new Set(palabras.map(palabra => diasPorNombre.get(palabra)).filter(dia => dia !== undefined))];
+  }
+
+  function valoresFiltro(fila, campo, filtro) {
+    if (campo === "estatus") return [estadosInactivos.has(canon(fila.estatus)) ? "Inactivos" : "Activos"];
+    if (campo === "dia" && fila.dias.length) return fila.dias.map(dia => diasSemana[dia]);
     const valor = limpio(fila[campo]);
-    return campo === "dia" ? valor.split(/[,;/|]+|\s+(?:y|e|-)\s+/i).map(limpio).filter(Boolean) : [valor].filter(Boolean);
+    return [valor || filtro.sinValor];
+  }
+
+  selectores.innerHTML = [...filtros].map(([campo, filtro]) => `<details id="clientes-${campo}" class="cliente-selector" data-cliente-filtro="${campo}">
+    <summary><span class="filtro-titulo">${filtro.titulo}</span><span class="filtro-cuenta"></span></summary>
+    <div class="cliente-selector-lista">
+      <div class="cliente-selector-acciones">
+        <button type="button" class="file-button" data-seleccion="todas">Seleccionar todo</button>
+        <button type="button" class="file-button" data-seleccion="ninguna">Deseleccionar todo</button>
+      </div>
+      <div class="cliente-selector-opciones" role="group" aria-label="${filtro.titulo}"></div>
+    </div>
+  </details>`).join("");
+
+  function cuentaDelFiltro(panel, filtro) {
+    const cuenta = filtro.seleccion?.size ?? filtro.opciones.size;
+    let texto = "Todas las opciones";
+    if (!cuenta) texto = "Ninguna opción";
+    else if (cuenta !== filtro.opciones.size) {
+      texto = cuenta === 1 ? filtro.opciones.get(filtro.seleccion.values().next().value) : numero.format(cuenta) + " seleccionadas";
+    }
+    panel.querySelector(".filtro-cuenta").textContent = texto;
   }
 
   function actualizarFiltros() {
-    for (const [campo, todos] of filtros) {
-      const selector = $("clientes-" + campo);
-      const anterior = selector.value;
+    for (const [campo, filtro] of filtros) {
+      const panel = $("clientes-" + campo);
       const distintos = new Map();
-      for (const fila of filas) for (const valor of valoresFiltro(fila, campo)) distintos.set(canon(valor), valor);
-      selector.replaceChildren(new Option(todos, ""), ...[...distintos].sort((a, b) => ordenTexto(a[1], b[1]))
-        .map(([clave, valor]) => new Option(valor, clave)));
-      selector.value = distintos.has(anterior) ? anterior : "";
+      if (!filtro.opcionesFijas) {
+        for (const fila of filas) for (const valor of valoresFiltro(fila, campo, filtro)) distintos.set(canon(valor), valor);
+      }
+      const opciones = filtro.opcionesFijas ?? [...distintos].sort((a, b) => ordenTexto(a[1], b[1]));
+      filtro.opciones = new Map(opciones);
+      if (filtro.seleccion) filtro.seleccion = new Set([...filtro.seleccion].filter(valor => filtro.opciones.has(valor)));
+      panel.querySelector(".cliente-selector-opciones").innerHTML = opciones.map(([valor, rotulo]) =>
+        `<label><input type="checkbox" value="${escapeHTML(valor)}" ${!filtro.seleccion || filtro.seleccion.has(valor) ? "checked" : ""}>${escapeHTML(rotulo)}</label>`).join("");
+      cuentaDelFiltro(panel, filtro);
     }
   }
 
+  function actualizarSeleccion(panel) {
+    const filtro = filtros.get(panel.dataset.clienteFiltro);
+    const seleccion = new Set(Array.from(panel.querySelectorAll("input:checked"), item => item.value));
+    filtro.seleccion = seleccion.size === filtro.opciones.size ? null : seleccion;
+    cuentaDelFiltro(panel, filtro);
+    pintarClientes();
+  }
+
+  function cerrarSelectores(excepto) {
+    for (const panel of selectores.querySelectorAll("details[open]")) if (panel !== excepto) panel.open = false;
+  }
+
+  selectores.addEventListener("toggle", event => {
+    if (event.target.open) cerrarSelectores(event.target);
+  }, true);
+  selectores.addEventListener("change", event => {
+    if (event.target.type === "checkbox") actualizarSeleccion(event.target.closest("details"));
+  });
+  selectores.addEventListener("click", event => {
+    const boton = event.target.closest("[data-seleccion]");
+    if (!boton) return;
+    const panel = boton.closest("details");
+    for (const control of panel.querySelectorAll("input[type=checkbox]")) control.checked = boton.dataset.seleccion === "todas";
+    actualizarSeleccion(panel);
+  });
+  document.addEventListener("click", event => {
+    if (!selectores.contains(event.target)) cerrarSelectores();
+  });
+  document.addEventListener("keydown", event => {
+    const abierto = selectores.querySelector("details[open]");
+    if (event.key !== "Escape" || !abierto) return;
+    event.preventDefault();
+    abierto.open = false;
+    abierto.querySelector("summary").focus();
+  });
+
   function pintarClientes() {
-    const seleccion = filtros.map(([campo]) => [campo, $("clientes-" + campo).value]);
-    const consulta = canon($("clientes-buscar").value);
+    const elegidos = [...filtros].filter(([, filtro]) => filtro.seleccion !== null);
+    const consulta = canon(buscador.value);
+    const terminos = consulta.split(" ");
     const id = rifCliente(consulta);
-    const filtradas = filas.filter(cliente => {
-      if (!seleccion.every(([campo, valor]) => !valor || valoresFiltro(cliente, campo).some(item => canon(item) === valor))) return false;
-      if (!consulta) return true;
-      const texto = [...columnas.map(([campo]) => cliente[campo]), cliente.cerrado].map(canon).join(" ");
-      return consulta.split(" ").every(parte => texto.includes(parte)) ||
+    visibles = filas.filter(cliente => {
+      if (filtroRuta && cliente.rutaGuia !== filtroRuta) return false;
+      if (!elegidos.every(([campo, filtro]) => valoresFiltro(cliente, campo, filtro).some(item => filtro.seleccion.has(canon(item))))) return false;
+      return !consulta || terminos.every(parte => cliente.textoBusqueda.includes(parte)) ||
         (id && [cliente.rif, cliente.telefono].some(dato => rifCliente(dato).includes(id)));
     });
-    const paginas = Math.max(1, Math.ceil(filtradas.length / porPagina));
-    pagina = Math.min(pagina, paginas - 1);
-    visibles = filtradas.slice(pagina * porPagina, (pagina + 1) * porPagina);
     const cols = [...columnas,
       ["cerrado", "Cerrado en guía", fila => `<span class="estado-guia ${canon(fila.cerrado)}">${escapeHTML(fila.cerrado)}</span>`],
+      ["rutaGuia", "Estado de ruta", fila => fila.rutaGuia
+        ? `<span class="estado-guia ruta-${fila.rutaGuia}">${estadoRuta[fila.rutaGuia]}</span>` : "—", fila => estadoRuta[fila.rutaGuia]],
       ["registro", "Registro del corte", (fila, i) => fila.productos.length
         ? `<button class="file-button ver-registro" type="button" data-ver-cliente="${i}">Ver registro</button>` : ""]
     ];
-    nota.textContent = numero.format(filtradas.length) + " de " + numero.format(filas.length) + " clientes · " + contexto;
-    contenedor.innerHTML = tabla(visibles, cols);
-    $("clientes-paginacion").hidden = paginas === 1;
-    $("clientes-pagina").textContent = "Página " + (pagina + 1) + " de " + paginas;
-    $("clientes-anterior").disabled = pagina === 0;
-    $("clientes-siguiente").disabled = pagina === paginas - 1;
+    nota.textContent = numero.format(visibles.length) + " de " + numero.format(filas.length) + " clientes · " + contexto;
+    contenedor.innerHTML = tabla(visibles, cols, { orden: "maestro-clientes" });
   }
 
-  function mensajeClientes(texto, contenido = "") {
+  function mensajeClientes(texto, resultado = "") {
     filas = [];
     visibles = [];
     nota.textContent = texto;
-    contenedor.innerHTML = contenido;
-    $("clientes-paginacion").hidden = true;
+    contenedor.innerHTML = resultado;
+    ampliar.hidden = true;
   }
 
   async function actualizarClientes() {
@@ -256,7 +345,7 @@
     const intento = ++consultaActual;
     const fecha = fechaISO(fechaConsulta ?? $("cut-date").value);
     fechaEntrada.value = fecha;
-    mensajeClientes("Consultando la maestra de clientes…");
+    mensajeClientes("Consultando el maestro de clientes…");
     try {
       const [maestra, historial] = await Promise.all([obtenerMaestra(), fecha ? historialCortes(fecha) : {}]);
       if (intento !== consultaActual || seccion.hidden) return;
@@ -274,11 +363,20 @@
       const datos = fecha ? corteParaClientes(fecha, historial) : null;
       contexto = datos ? nombresCorte[datos.tipo] : fecha ? "Sin cortes guardados para esta fecha" : "Selecciona la fecha del corte";
       filas = cruzarClientes(maestra, movimientosDelDia(datos));
+      const diaDelCorte = fecha ? new Date(fecha + "T00:00:00Z").getUTCDay() : null;
+      for (const cliente of filas) {
+        cliente.dias = diasDeVisita(cliente.dia);
+        cliente.rutaGuia = cliente.cerrado === "Sí" && cliente.dias.length && diaDelCorte !== null
+          ? (cliente.dias.includes(diaDelCorte) ? "en" : "fuera") : "";
+        cliente.textoBusqueda = [...columnas.map(([campo]) => cliente[campo]), cliente.direccion,
+          cliente.cerrado, estadoRuta[cliente.rutaGuia]].map(canon).join(" ");
+      }
       actualizarFiltros();
       pintarClientes();
+      ampliar.hidden = false;
     } catch {
       if (intento === consultaActual && !seccion.hidden) {
-        mensajeClientes("No se pudo consultar la maestra de clientes. Revisa el Excel guardado en Administración.");
+        mensajeClientes("No se pudo consultar el maestro de clientes. Revisa el Excel guardado en Administración.");
       }
     }
   }
@@ -293,25 +391,50 @@
     ];
     const detalle = [cliente.rif, fechaEntrada.value, cliente.rifCompartido ? "Hay coincidencias por cliente o RIF compartido entre sucursales." : ""].filter(Boolean);
     const productos = [...cliente.productos].sort((a, b) => ordenTexto(a.documento ?? "", b.documento ?? "") || ordenProducto(a, b));
-    avisarModal(cliente.cliente || cliente.rif, detalle.join(" · "), { contenido: tabla(productos, cols) });
+    avisarModal(cliente.cliente || cliente.rif, detalle.join(" · "), { contenido: tabla(productos, cols, { orden: "productos-cliente" }) });
   });
 
-  function filtrar() {
-    pagina = 0;
-    if (filas.length) pintarClientes();
+  function posicionTabla() {
+    const vista = contenedor.querySelector(".table-scroll");
+    return vista && { top: vista.scrollTop, left: vista.scrollLeft };
   }
-  for (const [campo] of filtros) $("clientes-" + campo).addEventListener("change", filtrar);
-  $("clientes-buscar").addEventListener("input", filtrar);
+
+  function moverContenido(destino, posicion = posicionTabla()) {
+    cerrarSelectores();
+    destino.append(contenido);
+    if (posicion) contenedor.querySelector(".table-scroll")?.scrollTo(posicion);
+  }
+
+  ampliar.addEventListener("click", () => {
+    pantalla.showModal();
+    moverContenido(pantalla);
+  });
+  function cerrarPantalla() {
+    posicionAlVolver = posicionTabla();
+    pantalla.close();
+  }
+  $("clientes-volver").addEventListener("click", cerrarPantalla);
+  pantalla.addEventListener("cancel", () => { posicionAlVolver = posicionTabla(); });
+  pantalla.addEventListener("close", () => {
+    moverContenido(seccion, posicionAlVolver);
+    posicionAlVolver = undefined;
+    if (!seccion.hidden) ampliar.focus();
+  });
+
+  for (const boton of contenido.querySelectorAll("[data-ruta-cliente]")) boton.addEventListener("click", () => {
+    filtroRuta = filtroRuta === boton.dataset.rutaCliente ? "" : boton.dataset.rutaCliente;
+    for (const opcion of contenido.querySelectorAll("[data-ruta-cliente]")) {
+      opcion.setAttribute("aria-pressed", String(opcion.dataset.rutaCliente === filtroRuta));
+    }
+    if (filas.length) pintarClientes();
+  });
+  buscador.addEventListener("input", () => { if (filas.length) pintarClientes(); });
   fechaEntrada.addEventListener("change", () => {
     fechaConsulta = fechaEntrada.value;
-    pagina = 0;
     actualizarClientes();
   });
-  $("clientes-anterior").addEventListener("click", () => { pagina--; pintarClientes(); });
-  $("clientes-siguiente").addEventListener("click", () => { pagina++; pintarClientes(); });
   function seguirFechaCorte() {
     fechaConsulta = null;
-    pagina = 0;
     actualizarClientes();
   }
   $("cut-date").addEventListener("change", seguirFechaCorte);
@@ -321,5 +444,8 @@
     maestroEnMemoria = undefined;
     actualizarClientes();
   });
-  window.addEventListener("hashchange", actualizarClientes);
+  window.addEventListener("hashchange", () => {
+    if (seccion.hidden && pantalla.open) cerrarPantalla();
+    actualizarClientes();
+  });
 }

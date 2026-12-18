@@ -36,4 +36,8 @@ Si GitHub devuelve **HTTP 401**, **Guardar y probar conexión** permite comproba
 
 En **Administración → Maestro de clientes**, carga un Excel que incluya las hojas **MAESTRO CLIENTES** y **CLIENTE CON DOS SUCURSALES**. La herramienta conserva el archivo para usarlo en futuras validaciones.
 
-En **Maestra de clientes**, consulta la fecha seleccionada en Carga de Datos o elige otra fecha. La lista se puede buscar por cualquiera de sus datos y filtrar por chofer, estatus o día de visita. **Cerrado en guía** muestra **Sí** si hay productos incluidos en algún corte de la fecha, **Excluido** si solo hay registros excluidos y **No** si el cliente no aparece. **Ver registro** muestra los productos, las cantidades y los motivos de exclusión de las coincidencias por RIF o razón social.
+En **Maestro de clientes**, consulta la fecha seleccionada en Carga de Datos o elige otra fecha. Busca por cualquiera de sus datos y combina varias opciones de chofer, estatus, día de visita y **Cerrado en guía**. El filtro de estatus agrupa como inactivos los registros INACTIVO, CAMBIO DE RAZÓN SOCIAL, RIESGO FINANCIERO y CERRADO. La tabla muestra el estatus del maestro.
+
+**Cerrado en guía** muestra **Sí** si hay productos incluidos en algún corte de la fecha, **Excluido** si solo hay registros excluidos y **No** si el cliente no aparece. Para los clientes cerrados en guía con día de visita registrado, **En guía** indica que la fecha coincide con su programación y **Fuera de ruta** indica que cae en otro día. **Ampliar lista** abre la tabla en toda la ventana. **Ver registro** muestra los productos, las cantidades y los motivos de exclusión.
+
+Pulsa un encabezado de columna para alternar el orden de las tablas en pantalla. Las impresiones y los archivos Excel conservan su orden de generación.

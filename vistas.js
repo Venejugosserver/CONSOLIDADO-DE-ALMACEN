@@ -93,17 +93,72 @@ function avisarModal(titulo, texto = "", { contenido = "", confirmar = false } =
   });
 }
 
+const ordenVisualTablas = new Map();
+const columnasDeAccion = new Set(["accion", "seleccion", "registro", "observaciones"]);
+const cantidadDeTabla = campo => campo === "cantidad" || campo === "unidades";
+
+function valorParaOrdenar(fila, [campo, , , valor]) {
+  const dato = valor ? valor(fila) : fila[campo];
+  if (!cantidadDeTabla(campo) || typeof dato === "number") return limpio(dato);
+  return limpio(cantidadNumerica(dato, $("decimal").value) ?? dato);
+}
+
+function compararOrdenVisual(a, b, orden) {
+  if (!a.valor || !b.valor) return Number(!a.valor) - Number(!b.valor) || a.indice - b.indice;
+  const aNumero = Number(a.valor);
+  const bNumero = Number(b.valor);
+  let comparacion = ordenTexto(a.valor, b.valor);
+  if (cantidadDeTabla(orden.campo)) {
+    if (Number.isFinite(aNumero) !== Number.isFinite(bNumero)) return Number(!Number.isFinite(aNumero)) - Number(!Number.isFinite(bNumero));
+    if (Number.isFinite(aNumero)) comparacion = aNumero - bNumero;
+  }
+  return comparacion * orden.sentido || a.indice - b.indice;
+}
+
+const atributoOrden = sentido => sentido === 1 ? "ascending" : "descending";
+
+document.addEventListener("click", event => {
+  const boton = event.target.closest("[data-orden-campo]");
+  if (!boton) return;
+  const tabla = boton.closest("table[data-orden-tabla]");
+  const cabecera = boton.closest("th");
+  const campo = boton.dataset.ordenCampo;
+  const anterior = ordenVisualTablas.get(tabla.dataset.ordenTabla);
+  const orden = { campo, sentido: anterior?.campo === campo ? -anterior.sentido : 1 };
+  ordenVisualTablas.set(tabla.dataset.ordenTabla, orden);
+  tabla.tHead.querySelector("[aria-sort]")?.removeAttribute("aria-sort");
+  cabecera.setAttribute("aria-sort", atributoOrden(orden.sentido));
+  const cuerpo = tabla.tBodies[0];
+  const filas = Array.from(cuerpo.rows, elemento => ({ elemento, indice: Number(elemento.dataset.indiceVista),
+    valor: elemento.cells[cabecera.cellIndex].dataset.valorOrden }));
+  const resultado = document.createDocumentFragment();
+  for (const fila of filas.sort((a, b) => compararOrdenVisual(a, b, orden))) resultado.append(fila.elemento);
+  cuerpo.append(resultado);
+});
+
 function tabla(filas, cols, opciones = {}) {
   if (!filas.length) return '<div class="empty"><strong>Sin registros en esta vista</strong></div>';
-  const encabezados = cols.map(([key, titulo]) => `<th scope="col"${key === "unidad" ? ' class="unidad-destacada"' : ""}>${escapeHTML(titulo)}</th>`).join("");
-  const cuerpo = filas.map((fila, index) => "<tr>" + cols.map(([key, , render]) => {
+  const orden = ordenVisualTablas.get(opciones.orden);
+  const ordenable = campo => opciones.orden && !columnasDeAccion.has(campo);
+  const encabezados = cols.map(([key, titulo]) => {
+    const texto = escapeHTML(titulo);
+    const sentido = orden?.campo === key ? ` aria-sort="${atributoOrden(orden.sentido)}"` : "";
+    const contenido = ordenable(key) ? `<button class="orden-columna" type="button" data-orden-campo="${key}" aria-label="${texto}">${texto}</button>` : texto;
+    return `<th scope="col"${sentido}${key === "unidad" ? ' class="unidad-destacada"' : ""}>${contenido}</th>`;
+  }).join("");
+  const porOrden = cols.find(([campo]) => campo === orden?.campo);
+  const filasVista = filas.map((fila, indice) => ({ fila, indice, valor: porOrden ? valorParaOrdenar(fila, porOrden) : "" }));
+  if (porOrden) filasVista.sort((a, b) => compararOrdenVisual(a, b, orden));
+  const cuerpo = filasVista.map(({ fila, indice }) => `<tr${opciones.orden ? ` data-indice-vista="${indice}"` : ""}>` + cols.map(col => {
+    const [key, , render] = col;
     const dato = fila[key];
-    const numerico = key === "cantidad" || key === "unidades";
+    const numerico = cantidadDeTabla(key);
     const clase = numerico ? ' class="numeric"' : key === "unidad" ? ' class="unidad-destacada"' : "";
-    const texto = render ? render(fila, index) : numerico && typeof dato === "number" ? numero.format(dato) : escapeHTML(dato);
-    return `<td${clase}>${texto}</td>`;
+    const valorOrden = ordenable(key) ? ` data-valor-orden="${escapeHTML(valorParaOrdenar(fila, col))}"` : "";
+    const texto = render ? render(fila, indice) : numerico && typeof dato === "number" ? numero.format(dato) : escapeHTML(dato);
+    return `<td${clase}${valorOrden}>${texto}</td>`;
   }).join("") + "</tr>").join("");
-  return `<div class="table-scroll${opciones.impresion ? " tabla-impresion" : ""}"><table>
+  return `<div class="table-scroll${opciones.impresion ? " tabla-impresion" : ""}"><table${opciones.orden ? ` data-orden-tabla="${opciones.orden}"` : ""}>
     ${opciones.anchos ? `<colgroup>${opciones.anchos.map(ancho => `<col style="width:${ancho}%">`).join("")}</colgroup>` : ""}
     <thead>${opciones.titulo ? `<tr class="print-heading"><td colspan="${cols.length}"><h1>${escapeHTML(opciones.titulo)}</h1></td></tr>` : ""}
     <tr>${encabezados}</tr></thead><tbody>${cuerpo}</tbody></table></div>`;
@@ -259,10 +314,10 @@ function renderVistaValidacion() {
   const el = $("vista-validacion");
   if (tab === "resumen") {
     const cols = conColumnaCorte(columnasProducto);
-    el.innerHTML = tabla(buscarEnFilas(conTipoCorte(productosDelCorte()), cols), cols);
+    el.innerHTML = tabla(buscarEnFilas(conTipoCorte(productosDelCorte()), cols), cols, { orden: "productos" });
   } else if (tab === "combos") {
     const cols = conColumnaCorte(columnasCombo);
-    el.innerHTML = tabla(buscarEnFilas(conTipoCorte(consolidarCombos(corte.combos)), cols), cols);
+    el.innerHTML = tabla(buscarEnFilas(conTipoCorte(consolidarCombos(corte.combos)), cols), cols, { orden: "combos" });
   } else if (tab === "incidencias") {
     renderExclusiones(el);
   } else {
@@ -286,7 +341,7 @@ function renderDetalleFacturas(el) {
   el.innerHTML = `<div class="revision-bar">
     <button id="excluir-facturas" class="button secondary">Excluir facturas seleccionadas</button>
     <p id="seleccion-facturas" class="table-note" role="status"></p>
-    </div><div id="tabla-facturas">${tabla(visibles, cols)}</div>`;
+    </div><div id="tabla-facturas">${tabla(visibles, cols, { orden: "facturas-validadas" })}</div>`;
   const boton = $("excluir-facturas");
   const actualizarSeleccion = () => {
     boton.disabled = !facturasSeleccionadas.size || guardandoRevision;
@@ -302,7 +357,7 @@ function renderDetalleFacturas(el) {
     const factura = visibles[Number(item.dataset.verFactura)];
     const productos = conTipoCorte(factura.productos.map(fila => ({ ...fila, codigo: codigoVisible(fila) })), claveVentaVisible);
     avisarModal("Documento " + factura.documento, factura.origen + " · " + factura.cliente, {
-      contenido: tabla(productos, conColumnaCorte(columnasRegistro))
+      contenido: tabla(productos, conColumnaCorte(columnasRegistro), { orden: "productos-factura" })
     });
   }));
   boton.addEventListener("click", excluirFacturas);
@@ -322,7 +377,7 @@ function renderExclusiones(el) {
   ]);
   const filas = buscarEnFilas(conTipoCorte(registrosExcluidos()), cols);
   el.innerHTML = `<div class="revision-bar"><button id="anadir-registros" class="button primary">Añadir al reporte</button>
-    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` + tabla(filas, cols);
+    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` + tabla(filas, cols, { orden: "exclusiones" });
   const boton = $("anadir-registros");
   boton.disabled = !registrosSeleccionados.size || guardandoRevision;
   el.querySelectorAll("[data-excluido]").forEach(input => input.addEventListener("change", () => {
@@ -593,7 +648,7 @@ function renderFacturacion() {
   const filas = corte ? agruparFacturas(corte.validas).sort((a, b) =>
     ordenTexto(a.documento, b.documento) || ordenTexto(a.origen, b.origen)) : [];
   const el = $("facturacion-body");
-  el.innerHTML = tabla(filas, columnasFacturacion) + (filas.length
+  el.innerHTML = tabla(filas, columnasFacturacion, { orden: "reporte-facturacion" }) + (filas.length
     ? '<div class="revision-bar"><button id="print-facturacion" class="button primary">Imprimir reporte de facturación</button></div>' : "");
   $("print-facturacion")?.addEventListener("click", () => {
     if (!datosImprimibles()) return mostrarAvisoImpresion();

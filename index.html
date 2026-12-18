@@ -4,13 +4,13 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#223a82">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=19">
+<link rel="stylesheet" href="./styles.css?v=20">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=15"></script>
 <script defer src="./reportes.js?v=16"></script>
-<script defer src="./vistas.js?v=19"></script>
-<script defer src="./app.js?v=19"></script>
-<script defer src="./clientes.js?v=16"></script>
+<script defer src="./vistas.js?v=20"></script>
+<script defer src="./app.js?v=20"></script>
+<script defer src="./clientes.js?v=20"></script>
 <script defer src="./sincronizacion.js?v=19"></script>
 <script defer src="./admin.js?v=19"></script>
 </head>
@@ -24,7 +24,7 @@
       <a href="#picking"><span data-icon="clipboard"></span> Picking por línea</a>
       <a href="#facturacion"><span data-icon="table"></span> Reporte Facturación</a>
       <a id="admin-link" href="#administracion"><span data-icon="lock"></span> Administración</a>
-      <a href="#clientes"><span data-icon="users"></span> Maestra de clientes</a>
+      <a href="#clientes"><span data-icon="users"></span> Maestro de clientes</a>
     </nav>
     <div class="sidebar-note"><span data-icon="lock"></span><div><b>Datos de almacén</b><small>Sincronización cifrada con GitHub</small></div></div>
   </aside>
@@ -120,27 +120,41 @@
     <section class="panel" id="clientes" aria-labelledby="clientes-titulo" hidden>
       <div class="panel-head">
         <div class="heading-icon" data-icon="users"></div>
-        <div><h2 id="clientes-titulo">Maestra de clientes</h2><p>Consulta los datos del cliente y sus productos en el corte de la fecha seleccionada.</p></div>
+        <div><h2 id="clientes-titulo">Maestro de clientes</h2><p>Consulta los datos del cliente y sus productos en el corte de la fecha seleccionada.</p></div>
+        <button class="button secondary" id="clientes-ampliar" type="button" aria-haspopup="dialog" aria-label="Ampliar lista" hidden>
+          <span data-icon="expandir"></span><span class="ampliar-texto">Ampliar lista</span>
+        </button>
       </div>
-      <div class="clientes-filtros" id="clientes-filtros">
-        <label class="clientes-busqueda">Buscar cliente<input id="clientes-buscar" type="search" placeholder="RIF, cliente, zona, teléfono…"></label>
-        <label>Fecha del corte<input id="clientes-fecha" type="date" required></label>
-        <label>Chofer<select id="clientes-chofer"><option value="">Todos los choferes</option></select></label>
-        <label>Estatus<select id="clientes-estatus"><option value="">Todos los estatus</option></select></label>
-        <label>Día de visita<select id="clientes-dia"><option value="">Todos los días</option></select></label>
+      <div id="clientes-contenido">
+        <div id="clientes-filtros" hidden>
+          <div class="clientes-consulta">
+            <label class="clientes-busqueda">Buscar cliente<input id="clientes-buscar" type="search" placeholder="RIF, cliente, zona, teléfono…"></label>
+            <div class="clientes-rutas" role="group" aria-label="Filtrar por cumplimiento de la ruta">
+              <button class="button secondary" type="button" data-ruta-cliente="fuera" aria-pressed="false">FUERA DE RUTA</button>
+              <button class="button secondary" type="button" data-ruta-cliente="en" aria-pressed="false">EN GUÍA</button>
+            </div>
+          </div>
+          <div class="clientes-filtros">
+            <label class="clientes-fecha">Fecha del corte<input id="clientes-fecha" type="date" required></label>
+            <div id="clientes-selectores" class="clientes-selectores"></div>
+          </div>
+        </div>
+        <p class="table-note clientes-resultado" id="clientes-nota" role="status"></p>
+        <div id="clientes-tabla"></div>
       </div>
-      <p class="table-note clientes-resultado" id="clientes-nota" role="status"></p>
-      <div id="clientes-tabla"></div>
-      <nav class="clientes-paginacion" id="clientes-paginacion" aria-label="Páginas de clientes" hidden>
-        <button id="clientes-anterior" class="button secondary" type="button">Anterior</button>
-        <span class="table-note" id="clientes-pagina" aria-live="polite"></span>
-        <button id="clientes-siguiente" class="button secondary" type="button">Siguiente</button>
-      </nav>
     </section>
   </main>
 </div>
 <style id="print-page-style" media="print"></style>
 <div id="print-area"></div>
+<dialog id="clientes-pantalla" aria-labelledby="clientes-pantalla-titulo">
+  <header class="clientes-pantalla-cabecera">
+    <button id="clientes-volver" class="button secondary" type="button" aria-label="Volver a Maestro de clientes" autofocus>
+      <span data-icon="volver"></span>
+    </button>
+    <h2 id="clientes-pantalla-titulo">Maestro de clientes</h2>
+  </header>
+</dialog>
 <dialog id="aviso-modal" aria-labelledby="aviso-titulo">
   <form method="dialog">
     <div class="dialog-head"><div><h2 id="aviso-titulo"></h2><p id="aviso-texto"></p></div></div>
