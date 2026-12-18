@@ -293,6 +293,10 @@ th[aria-sort="descending"] .orden-columna::after { content: "↓"; color: var(--
 .orden-columna:hover { text-decoration: underline; }
 .orden-columna:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 2px; }
 
+@media screen {
+  .table-scroll tbody td { vertical-align: middle; }
+}
+
 #clientes-ampliar { margin-left: auto; flex: none; }
 #clientes-ampliar span[data-icon], #clientes-volver span[data-icon] { display: inline-flex; }
 .clientes-consulta { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; margin-bottom: 12px; }

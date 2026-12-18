@@ -463,7 +463,7 @@ async function guardarRevision(siguiente, ajuste = null, asignaciones = null) {
           return;
         }
         const registro = historial?.[anterior.tipo];
-        if (registro?.id !== anterior.idLocal) throw new Error("El corte cambió en otra pestaña. Vuelve a publicarlo.");
+        if (registro?.id !== anterior.idLocal) throw new Error("El corte cambió en otra pestaña. Vuelve a procesarlo.");
         const actualizado = { ...registro, datos: siguiente };
         if (ajuste && anterior.tipo === "mediodia") {
           actualizado.id = crypto.randomUUID();
@@ -534,6 +534,8 @@ function lineasDelCorte(productos) {
   return [...grupos.values()];
 }
 
+const asignacionesPorLinea = (lineas, nombres) => lineas.map(({ key }) => [key, limpio(nombres.get(key))]);
+
 function renderPicking() {
   const publicado = !corte && pickingPublicado;
   const activo = corte ?? pickingPublicado;
@@ -575,7 +577,7 @@ function renderPicking() {
   }));
   $("guardar-encargados").addEventListener("click", async () => {
     if (guardandoRevision) return;
-    const asignados = lineas.map(({ key }) => [key, limpio(responsables.get(key))]);
+    const asignados = asignacionesPorLinea(lineas, responsables);
     const faltantes = asignados.filter(([, nombre]) => !nombre).length;
     if (faltantes) {
       await avisarModal("Faltan encargados", "Asigna un encargado a cada línea para guardar. Líneas pendientes: " + faltantes + ".");

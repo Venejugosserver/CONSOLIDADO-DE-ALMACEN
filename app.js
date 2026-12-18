@@ -93,8 +93,8 @@ async function mostrarReferencia(fecha = $("cut-date").value) {
   if (fecha !== $("cut-date").value || tipo !== tipoSeleccionado() || ejemplo) return;
   nota.textContent = mediodia
     ? tipo === "cierre" ? "Mediodía registrado para esta fecha. El cierre excluirá las líneas ya procesadas."
-      : "Ya hay un corte de mediodía para esta fecha. Al publicar, se actualizará la referencia del cierre."
-    : tipo === "cierre" ? "Primero publica el corte de mediodía de esta fecha en este navegador."
+      : "Ya hay un corte de mediodía para esta fecha. Al procesarlo de nuevo se actualizará la referencia del cierre."
+    : tipo === "cierre" ? "Primero procesa el corte de mediodía de esta fecha en este navegador."
       : "El corte de mediodía quedará guardado en este navegador para preparar el cierre.";
 }
 
@@ -611,7 +611,7 @@ function ejecutar() {
   const tipo = tipoSeleccionado();
   if (!tipo) {
     $("cut-midday").focus();
-    return mensaje("Selecciona Mediodía o Cierre del día antes de publicar.", true);
+    return mensaje("Selecciona Mediodía o Cierre del día antes de procesar el corte.", true);
   }
   if (!fechaISO(fecha)) return mensaje("Selecciona la fecha del corte.", true);
   const sinCargar = fuentes.find(fuente => !fuente.exclusiones && !fuente.libro);
@@ -625,11 +625,14 @@ function ejecutar() {
     const mediodia = tipo === "cierre" && !ejemplo
       ? referenciaDelMediodia(fecha, guardados) : null;
     if (tipo === "cierre" && !mediodia) {
-      return mensaje("Para publicar el cierre, primero publica el mediodía de esta fecha o recupéralo desde Administración con Traer copia de GitHub.", true);
+      return mensaje("Para procesar el cierre, primero procesa el mediodía de esta fecha o recupéralo desde Administración con Traer copia de GitHub.", true);
     }
     const ajustes = ajustesManualesDelCorte(guardados, tipo);
     const decimal = $("decimal").value;
     const { datos, referencia } = calcularCorteDeArchivos(fuentes, fecha, tipo, decimal, mediodia, ajustes);
+    if (!ejemplo) await restaurarEncargados();
+    const asignados = asignacionesPorLinea(lineasDelCorte(datos.resumen), encargadosPorLinea);
+    if (asignados.every(([, nombre]) => nombre)) datos.encargados = asignados;
     const guardable = !ejemplo && !datos.incidencias.some(item => item.tipo === "Error");
     if (guardable) {
       const registro = { id: crypto.randomUUID(), datos, decimal, archivos: firmaArchivosCorte(fuentes) };
@@ -642,7 +645,7 @@ function ejecutar() {
       const clave = "cortes:" + fecha;
       await operarReporte(clave, "readwrite", (almacen, actual) => {
         if (tipo === "cierre" && idDelMediodia(actual) !== registro.mediodiaId) {
-          throw new Error("El mediodía cambió en otra pestaña. Vuelve a publicar el cierre.");
+          throw new Error("El mediodía cambió en otra pestaña. Vuelve a procesar el cierre.");
         }
         fuentes.forEach((fuente, index) => {
           const destino = claveArchivoCorte(fecha, tipo, index);
@@ -658,7 +661,7 @@ function ejecutar() {
     mostrarReferencia(fecha);
     mensaje(ejemplo ? "Corte de mediodía generado con datos de ejemplo."
       : "Corte de " + nombresCorte[tipo].toLocaleLowerCase("es") + " generado para " + fecha + ".");
-    return true;
+    return datos;
   });
 }
 
@@ -741,8 +744,8 @@ function verAmbosCortes() {
     const resultado = consolidarCortes(fecha, historial);
     if (!resultado) {
       return mensaje(historial.mediodia && historial.cierre
-        ? "El mediodía cambió después del cierre. Vuelve a publicar el cierre para consultar ambos juntos."
-        : "Publica Mediodía y Cierre del día para esta fecha antes de ver ambos cortes.", true);
+        ? "El mediodía cambió después del cierre. Vuelve a procesar el cierre para consultar ambos juntos."
+        : "Procesa Mediodía y Cierre del día para esta fecha antes de ver ambos cortes.", true);
     }
     if (ejemplo) {
       limpiarEjemplo();
@@ -808,7 +811,8 @@ for (const control of document.querySelectorAll('input[name="cut-type"]')) {
 }
 $("decimal").addEventListener("change", invalidar);
 $("run").addEventListener("click", async () => {
-  if (await ejecutar()) location.hash = "#picking";
+  const procesado = await ejecutar();
+  if (procesado) location.hash = procesado.encargados ? "#validacion" : "#picking";
 });
 $("ver-ambos").addEventListener("click", verAmbosCortes);
 $("demo").addEventListener("click", cargarEjemplo);
