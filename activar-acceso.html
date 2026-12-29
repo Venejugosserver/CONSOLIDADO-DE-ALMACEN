@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Activar cuenta · Almacén y Despacho</title>
+  <link rel="stylesheet" href="./styles.css?v=25">
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.2/dist/umd/supabase.js"
+    integrity="sha384-gR+nPwX1PwdgknfqcTGf0tHzK6EMViTnsFoV4WNsEHSjlrbmXQRotyhvmrj/BYHn" crossorigin="anonymous"></script>
+  <script defer src="./nube-config.js?v=24"></script>
+  <script defer src="./activar-acceso.js?v=25"></script>
+</head>
+<body>
+  <main class="panel acceso-nube" aria-labelledby="titulo-activacion">
+    <img src="./assets/logo-venejugos.png" width="64" height="64" alt="Venejugos">
+    <h1 id="titulo-activacion">Activa tu cuenta de Almacén</h1>
+    <form id="formulario-activacion" hidden>
+      <label>Nueva contraseña<input id="nueva-clave" type="password" required minlength="12" autocomplete="new-password" aria-describedby="ayuda-clave"></label>
+      <small id="ayuda-clave">Usa al menos 12 caracteres.</small>
+      <label>Repite la contraseña<input id="repetir-clave" type="password" required minlength="12" autocomplete="new-password"></label>
+      <button type="submit" class="button primary">Activar mi cuenta</button>
+    </form>
+    <p id="estado-activacion" role="status">Comprobando el enlace…</p>
+    <a class="button secondary" href="./?nube=1">Ir a Almacén con Supabase</a>
+  </main>
+</body>
+</html>

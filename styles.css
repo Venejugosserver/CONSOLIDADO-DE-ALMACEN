@@ -384,7 +384,7 @@ body:has(#clientes-pantalla[open]) { overflow: hidden; }
   margin: 9vh auto;
 }
 
-.acceso-nube form, .acceso-nube label {
+.acceso-nube form:not([hidden]), .acceso-nube label {
   display: grid;
   gap: 8px;
 }
