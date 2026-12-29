@@ -1,7 +1,7 @@
 "use strict";
 
 const nubeAlmacen = (() => {
-  const activa = new URLSearchParams(location.search).get("nube") === "1";
+  const activa = new URLSearchParams(location.search).get("nube") !== "0";
   const bucket = "almacen-reportes";
   const turnos = ["mediodia", "cierre"];
   const camposArchivo = "id,nombre,tipo_mime,bytes,cargado_en";
@@ -12,6 +12,8 @@ const nubeAlmacen = (() => {
   let estadoSesion = 0;
   let esperandoAcceso = false;
   let ultimaRevision;
+  let ultimoVisto;
+  let vistaIniciada = false;
 
   function resultado({data, error}) {
     if (error) throw Object.assign(new Error(error.message), { codigo: error.code });
@@ -34,12 +36,14 @@ const nubeAlmacen = (() => {
   }
 
   function avisoDeInteres(clave) {
-    return clave === "maestro" || clave === "encargados" || clave === "jornada:" + alcance().fecha;
+    return clave === "maestro" || clave === "encargados" || clave === "jornada:" + alcance().fecha ||
+      (clave === "ultimo-corte" && $("seguir-ultimo-corte").checked);
   }
 
   async function leerAvisos(fecha) {
-    const filas = resultado(await cliente.from("almacen_avisos").select("clave,revision")
-      .in("clave", ["maestro", "encargados", "jornada:" + fecha]).order("clave"));
+    const claves = ["maestro", "encargados", "jornada:" + fecha];
+    if ($("seguir-ultimo-corte").checked) claves.push("ultimo-corte");
+    const filas = resultado(await cliente.from("almacen_avisos").select("clave,revision").in("clave", claves).order("clave"));
     return JSON.stringify([fecha, filas]);
   }
 
@@ -49,6 +53,29 @@ const nubeAlmacen = (() => {
 
   function alcance() {
     return { fecha: fechaISO($("cut-date").value), turno: tipoSeleccionado() };
+  }
+
+  async function consultarUltimoCorte() {
+    const cortes = () => cliente.from("almacen_cortes").select("fecha,turno,id");
+    const publicado = resultado(await cortes().not("publicado_en", "is", null)
+      .order("publicado_en", {ascending:false}).limit(1).maybeSingle());
+    return publicado ?? resultado(await cortes().order("fecha", {ascending:false})
+      .order("procesado_en", {ascending:false}).limit(1).maybeSingle());
+  }
+
+  function seguirUltimoCorte(seguir) {
+    $("seguir-ultimo-corte").checked = seguir;
+    localStorage.setItem("almacen.nube.seguir", seguir ? "1" : "0");
+  }
+
+  function mostrarCorteCompartido(datos) {
+    $("estado-corte-compartido").textContent = datos
+      ? nombresCorte[datos.tipo] + " · " + datos.fecha + " · Disponible en otros equipos"
+      : "Esperando un corte compartido";
+  }
+
+  function mostrarRevisionPendiente() {
+    $("estado-corte-compartido").textContent = "Corrige los errores de Validación para compartir este corte.";
   }
 
   function ocupado() {
@@ -77,7 +104,9 @@ const nubeAlmacen = (() => {
       return existente;
     }
     const subida = await cliente.storage.from(bucket).upload(id, archivo, {upsert:false, contentType:meta.tipo_mime});
-    if (subida.error && !esConflicto({message:subida.error.message, codigo:subida.error.error})) resultado(subida);
+    if (subida.error && !esConflicto({message:subida.error.message, codigo:subida.error.error})) {
+      throw new Error("No se pudo guardar «" + meta.nombre + "» en Supabase. " + subida.error.message);
+    }
     resultado(await cliente.from("almacen_archivos").upsert(meta, {onConflict:"id", ignoreDuplicates:true}));
     return meta;
   }
@@ -91,6 +120,10 @@ const nubeAlmacen = (() => {
     const {fecha, turno} = alcance();
     if (!fecha || !turno) throw new Error("Selecciona una fecha y Mediodía o Cierre del día antes de cargar archivos.");
     if (fecha !== fechaCargada || turno !== turnoCargado) throw new Error("Espera a que se carguen los datos de este turno.");
+    if ($("seguir-ultimo-corte").checked) {
+      seguirUltimoCorte(false);
+      guardarPreferencia();
+    }
     const anterior = cargas.get(origen);
     if (registro?.archivo) await guardarOriginal(registro.archivo, registro.cargadoEn, registro.id);
     const cambios = {archivo_id: registro?.id ?? null, configuracion: registro?.configuracion ?? {}, revision:crypto.randomUUID()};
@@ -151,7 +184,7 @@ const nubeAlmacen = (() => {
 
   async function historial(fecha) {
     if (!rol || !fecha) return {};
-    if (fecha === fechaCargada) return cache.get("cortes:" + fecha) ?? {};
+    if (cache.has("cortes:" + fecha)) return cache.get("cortes:" + fecha);
     return (await leerJornada(fecha)).historial;
   }
 
@@ -169,11 +202,22 @@ const nubeAlmacen = (() => {
       if (!forzar) return;
     }
     pendiente = false;
-    const {fecha, turno} = alcance();
-    if (!fecha) return;
     const sesion = estadoSesion;
     actualizando = (async () => {
-      const revision = await leerAvisos(fecha);
+      const fechaInicial = alcance().fecha;
+      const avisoInicial = await leerAvisos(fechaInicial);
+      const ultimo = !presentar && $("seguir-ultimo-corte").checked ? await consultarUltimoCorte() : null;
+      if (sesion !== estadoSesion || (!forzar && ocupado())) {
+        pendiente = true;
+        return;
+      }
+      const seguir = ultimo && $("seguir-ultimo-corte").checked;
+      if (seguir) {
+        $("cut-date").value = ultimo.fecha;
+        $(ultimo.turno === "mediodia" ? "cut-midday" : "cut-close").checked = true;
+      }
+      const {fecha, turno} = alcance();
+      if (!fecha) return;
       const [jornada, borrador, nombres, maestro] = await Promise.all([
         leerJornada(fecha),
         turno ? cliente.from("almacen_cargas").select("*, archivo:almacen_archivos(" + camposArchivo + ")")
@@ -192,38 +236,18 @@ const nubeAlmacen = (() => {
       }
       const mismoTurno = fecha === fechaCargada && turno === turnoCargado;
       const siguientes = new Map(borrador.map(item => [item.origen, item]));
-      const originales = await Promise.all(tiposFuente.map(async (_, i) => {
-        const item = siguientes.get(i);
-        if (!item?.archivo) return null;
-        if (mismoTurno && firmaArchivo(item) === firmaArchivo(cargas.get(i)) && fuentes[i].id === item.archivo_id) return fuentes[i];
-        return abrirArchivo(i, await descargar(item.archivo), item.archivo_id, item.configuracion.hoja ? item.configuracion : undefined,
-          item.archivo.cargado_en);
-      }));
       const nuevoMaestro = maestro?.archivo_id ?? null;
       const cambioMaestro = maestroId !== nuevoMaestro;
-      const maestroLocal = cambioMaestro && maestro
-        ? {archivo:await descargar(maestro.archivo), hojas:maestro.hojas, cargadoEn:maestro.archivo.cargado_en}
-        : cache.get("maestro-clientes");
-      if (sesion !== estadoSesion || fecha !== alcance().fecha || turno !== alcance().turno || (!forzar && ocupado())) {
-        pendiente = true;
-        return;
-      }
-      fechaCargada = fecha;
-      turnoCargado = turno;
-      ultimaRevision = revision;
+      const maestroPrevio = cache.get("maestro-clientes");
       filasCorte = jornada.cortes;
       acciones = jornada.ajustes;
-      cargas.clear();
-      for (const [indice, item] of siguientes) cargas.set(indice, item);
-      originales.forEach((item, i) => { fuentes[i] = item ?? tiposFuente[i]; });
       cache.clear();
       cache.set("encargados-por-linea", nombres.map(item => [item.linea, item.nombre]));
       cache.set("cortes:" + fecha, jornada.historial);
-      if (maestroLocal) cache.set("maestro-clientes", maestroLocal);
-      maestroId = nuevoMaestro;
-      if (cambioMaestro) mostrarMaestro(maestroLocal);
+      if (maestroPrevio) cache.set("maestro-clientes", maestroPrevio);
       await restaurarEncargados();
-      const tipoVista = presentar ?? (corte?.fecha === fecha && corte.tipo === "ambos" ? "ambos" : turno);
+      const nuevoUltimo = seguir && ultimo.id !== ultimoVisto;
+      const tipoVista = presentar ?? (!nuevoUltimo && corte?.fecha === fecha && corte.tipo === "ambos" ? "ambos" : turno);
       const nuevoCorte = tipoVista === "ambos" ? consolidarCortes(fecha, jornada.historial) : jornada.historial[tipoVista]?.datos;
       const firma = JSON.stringify([fecha, tipoVista, nuevoCorte?.idLocal, nuevoCorte?.revision,
         nuevoCorte?.encargados, ...acciones.map(item => item.id)]);
@@ -232,9 +256,43 @@ const nubeAlmacen = (() => {
       } else if (!nuevoCorte && corte && (!mismoTurno || tipoVista === "ambos")) {
         invalidar();
       }
+      if (nuevoCorte && nuevoUltimo) {
+        ultimoVisto = ultimo.id;
+        if (vistaIniciada && ["", "#inicio"].includes(location.hash)) location.hash = "#validacion";
+      }
       firmaVista = firma;
+      vistaIniciada = true;
+      if (nuevoCorte || !corte || !mismoTurno) mostrarCorteCompartido(nuevoCorte);
       renderFuentes();
       await mostrarReferencia(fecha);
+
+      // La consulta del corte publicado no depende de descargar los Excel del borrador.
+      fechaCargada = turnoCargado = null;
+      const [originales, maestroLocal] = await Promise.all([
+        Promise.all(tiposFuente.map(async (_, i) => {
+          const item = siguientes.get(i);
+          if (!item?.archivo) return null;
+          if (mismoTurno && firmaArchivo(item) === firmaArchivo(cargas.get(i)) && fuentes[i].id === item.archivo_id) return fuentes[i];
+          return abrirArchivo(i, await descargar(item.archivo), item.archivo_id, item.configuracion.hoja ? item.configuracion : undefined,
+            item.archivo.cargado_en);
+        })),
+        !cambioMaestro ? maestroPrevio : maestro && descargar(maestro.archivo).then(archivo =>
+          ({archivo, hojas:maestro.hojas, cargadoEn:maestro.archivo.cargado_en}))
+      ]);
+      if (sesion !== estadoSesion || fecha !== alcance().fecha || turno !== alcance().turno || (!forzar && ocupado())) {
+        pendiente = true;
+        return;
+      }
+      fechaCargada = fecha;
+      turnoCargado = turno;
+      ultimaRevision = fecha === fechaInicial ? avisoInicial : null;
+      cargas.clear();
+      for (const [indice, item] of siguientes) cargas.set(indice, item);
+      originales.forEach((item, i) => { fuentes[i] = item ?? tiposFuente[i]; });
+      if (maestroLocal) cache.set("maestro-clientes", maestroLocal);
+      else cache.delete("maestro-clientes");
+      maestroId = nuevoMaestro;
+      if (cambioMaestro) mostrarMaestro(maestroLocal);
       actualizarEstado("Datos sincronizados con Supabase.");
     })();
     try {
@@ -280,7 +338,8 @@ const nubeAlmacen = (() => {
     }
     const fila = {fecha, turno, id:registro.id, decimal:registro.decimal, archivos,
       datos:registro.datos, referencia:registro.referencia ?? null, mediodia_id:mediodiaId ?? null,
-      ajustes_hasta:acciones.filter(item => item.turno === turno).at(-1)?.orden ?? 0, procesado_en:new Date().toISOString()};
+      ajustes_hasta:acciones.filter(item => item.turno === turno).at(-1)?.orden ?? 0, procesado_en:new Date().toISOString(),
+      publicado_en:new Date().toISOString()};
     const tabla = cliente.from("almacen_cortes");
     const peticion = actual ? tabla.update(fila).eq("fecha", fecha).eq("turno", turno).eq("id", actual.id) : tabla.insert(fila);
     const guardado = resultado(await peticion.select("id").maybeSingle());
@@ -296,6 +355,8 @@ const nubeAlmacen = (() => {
     const referencia = previa?.referenciaCompartida;
     cache.set("cortes:" + fecha, historialDesdeFilas(filasCorte, acciones,
       referencia && {mediodia_id:referencia.id, datos:referencia.datos}));
+    ultimoVisto = registro.id;
+    mostrarCorteCompartido(registro.datos);
     programar();
   }
 
@@ -336,17 +397,12 @@ const nubeAlmacen = (() => {
       $("importar-copia-github").hidden = rol !== "edicion";
       $("modo-consulta").hidden = rol !== "consulta";
       const anterior = localStorage.getItem("almacen.nube.fecha");
-      if (anterior) {
+      const seguir = localStorage.getItem("almacen.nube.seguir") !== "0";
+      $("seguir-ultimo-corte").checked = seguir;
+      if (!seguir && anterior) {
         const [fecha, tipo] = anterior.split("/");
         if (fechaISO(fecha) === fecha) $("cut-date").value = fecha;
         if (turnos.includes(tipo)) $(tipo === "mediodia" ? "cut-midday" : "cut-close").checked = true;
-      } else {
-        const reciente = resultado(await cliente.from("almacen_cortes").select("fecha,turno")
-          .order("fecha", {ascending:false}).order("procesado_en", {ascending:false}).limit(1).maybeSingle());
-        if (reciente) {
-          $("cut-date").value = reciente.fecha;
-          $(reciente.turno === "mediodia" ? "cut-midday" : "cut-close").checked = true;
-        }
       }
       canal = cliente.channel("almacen-jornadas").on("postgres_changes",
         {event:"*", schema:"public", table:"almacen_avisos"}, evento => {
@@ -363,6 +419,7 @@ const nubeAlmacen = (() => {
       }
       $("inicio-nube").hidden = true;
       $("almacen-aplicacion").hidden = false;
+      $("corte-en-vivo").hidden = false;
       document.documentElement.dataset.accesoNube = "conectado";
       document.dispatchEvent(new Event("almacen:fecha-restaurada"));
     } finally {
@@ -384,6 +441,8 @@ const nubeAlmacen = (() => {
     acciones = [];
     maestroId = null;
     ultimaRevision = null;
+    ultimoVisto = null;
+    vistaIniciada = false;
     fechaCargada = turnoCargado = null;
     corte = null;
     pickingPublicado = null;
@@ -452,8 +511,17 @@ const nubeAlmacen = (() => {
         importar(recuperarGitHub).catch(error => avisarModal("No se pudo completar la importación", error.message)));
       window.addEventListener("focus", () => programar());
       window.addEventListener("online", () => programar());
-      $("cut-date").addEventListener("change", guardarPreferencia);
-      for (const input of document.querySelectorAll('input[name="cut-type"]')) input.addEventListener("change", guardarPreferencia);
+      const fijarJornada = () => {
+        seguirUltimoCorte(false);
+        guardarPreferencia();
+      };
+      $("cut-date").addEventListener("change", fijarJornada);
+      for (const input of document.querySelectorAll('input[name="cut-type"]')) input.addEventListener("change", fijarJornada);
+      $("seguir-ultimo-corte").addEventListener("change", evento => {
+        seguirUltimoCorte(evento.target.checked);
+        if (evento.target.checked) programar();
+        else guardarPreferencia();
+      });
     } catch (error) {
       cerrarVista(error.message);
     }
@@ -609,6 +677,7 @@ const nubeAlmacen = (() => {
         }
       }
       if (desdeGitHub && fecha) {
+        seguirUltimoCorte(false);
         $("cut-date").value = fecha;
         if (turnos.includes(turnoGuardado)) $(turnoGuardado === "mediodia" ? "cut-midday" : "cut-close").checked = true;
         guardarPreferencia();
@@ -628,5 +697,5 @@ const nubeAlmacen = (() => {
 
   return {activa, iniciar, permisoEdicion:() => rol === "edicion", lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
     leer:clave => cache.get(clave), historial, seleccionarOtraCarga, guardarCarga, guardarMaestro, guardarCorte, guardarRevision,
-    archivosDeCorte, descargar, programar};
+    archivosDeCorte, descargar, programar, mostrarRevisionPendiente};
 })();

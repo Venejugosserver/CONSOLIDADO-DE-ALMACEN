@@ -392,3 +392,19 @@ body:has(#clientes-pantalla[open]) { overflow: hidden; }
 .acceso-nube form {
   gap: 16px;
 }
+
+.corte-en-vivo:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px 18px;
+  margin-bottom: 14px;
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--white);
+}
+
+.corte-en-vivo label { display: inline-flex; align-items: center; gap: 6px; }
+.corte-en-vivo p { color: var(--muted); }

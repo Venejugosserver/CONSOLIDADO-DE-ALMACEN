@@ -677,8 +677,13 @@ function ejecutar() {
     presentarCorte(datos);
     document.dispatchEvent(new Event("almacen:vista"));
     mostrarReferencia(fecha);
-    mensaje(ejemplo ? "Corte de mediodía generado con datos de ejemplo."
-      : "Corte de " + nombresCorte[tipo].toLocaleLowerCase("es") + " generado para " + fecha + ".");
+    if (nubeAlmacen.activa && !ejemplo && !guardable) {
+      nubeAlmacen.mostrarRevisionPendiente();
+      mensaje("Corrige los errores de Validación y vuelve a procesar el corte para compartirlo.", true);
+    } else {
+      mensaje(ejemplo ? "Corte de mediodía generado con datos de ejemplo."
+        : "Corte de " + nombresCorte[tipo].toLocaleLowerCase("es") + " generado para " + fecha + ".");
+    }
     return datos;
   });
 }
@@ -830,7 +835,8 @@ for (const control of document.querySelectorAll('input[name="cut-type"]')) {
 $("decimal").addEventListener("change", invalidar);
 $("run").addEventListener("click", async () => {
   const procesado = await ejecutar();
-  if (procesado) location.hash = procesado.encargados ? "#validacion" : "#picking";
+  if (procesado) location.hash = procesado.encargados || (nubeAlmacen.activa && procesado.incidencias.some(item => item.tipo === "Error"))
+    ? "#validacion" : "#picking";
 });
 $("ver-ambos").addEventListener("click", verAmbosCortes);
 $("demo").addEventListener("click", cargarEjemplo);

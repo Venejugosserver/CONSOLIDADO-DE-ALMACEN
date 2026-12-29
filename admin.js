@@ -82,6 +82,7 @@
     nubeAlmacen.iniciar(recuperarGitHub);
   }
   else {
+    $("nota-sincronizacion").textContent = "Sincronización cifrada con GitHub";
     cargarPickingPublicado();
     iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion });
   }
