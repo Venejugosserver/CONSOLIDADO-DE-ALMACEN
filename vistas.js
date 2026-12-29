@@ -339,18 +339,27 @@ function casilla(datos, etiqueta, marcada, habilitada = true) {
 }
 
 function renderDetalleFacturas(el) {
+  const editable = !nubeAlmacen.activa || nubeAlmacen.permisoEdicion();
   const cols = conColumnaCorte([
-    ["seleccion", "Seleccionar", (fila, i) => casilla("data-factura=" + i, "Seleccionar factura " + fila.documento, facturasSeleccionadas.has(fila.clave))],
+    ...(editable ? [["seleccion", "Seleccionar", (fila, i) => casilla("data-factura=" + i, "Seleccionar factura " + fila.documento, facturasSeleccionadas.has(fila.clave))]] : []),
     ...columnasFactura,
     ["accion", "Registro", (_, i) => `<button type="button" class="file-button ver-registro" data-ver-factura="${i}">Ver registro</button>`]
   ]);
   const facturas = conTipoCorte(agruparFacturas(corte.validas));
   const visibles = buscarEnFilas(facturas, cols, factura => factura.productos.flatMap(item =>
     columnasRegistro.map(([clave]) => clave === "codigo" ? codigoVisible(item) : item[clave])));
-  el.innerHTML = `<div class="revision-bar">
+  el.innerHTML = (editable ? `<div class="revision-bar">
     <button id="excluir-facturas" class="button secondary">Excluir facturas seleccionadas</button>
     <p id="seleccion-facturas" class="table-note" role="status"></p>
-    </div><div id="tabla-facturas">${tabla(visibles, cols, { orden: "facturas-validadas" })}</div>`;
+    </div>` : "") + `<div id="tabla-facturas">${tabla(visibles, cols, { orden: "facturas-validadas" })}</div>`;
+  el.querySelectorAll("[data-ver-factura]").forEach(item => item.addEventListener("click", () => {
+    const factura = visibles[Number(item.dataset.verFactura)];
+    const productos = conTipoCorte(factura.productos.map(fila => ({ ...fila, codigo: codigoVisible(fila) })), claveVentaVisible);
+    avisarModal("Documento " + factura.documento, factura.origen + " · " + factura.cliente, {
+      contenido: tabla(productos, conColumnaCorte(columnasRegistro), { orden: "productos-factura" })
+    });
+  }));
+  if (!editable) return;
   const boton = $("excluir-facturas");
   const actualizarSeleccion = () => {
     boton.disabled = !facturasSeleccionadas.size || guardandoRevision;
@@ -362,13 +371,6 @@ function renderDetalleFacturas(el) {
     else facturasSeleccionadas.delete(clave);
     actualizarSeleccion();
   }));
-  el.querySelectorAll("[data-ver-factura]").forEach(item => item.addEventListener("click", () => {
-    const factura = visibles[Number(item.dataset.verFactura)];
-    const productos = conTipoCorte(factura.productos.map(fila => ({ ...fila, codigo: codigoVisible(fila) })), claveVentaVisible);
-    avisarModal("Documento " + factura.documento, factura.origen + " · " + factura.cliente, {
-      contenido: tabla(productos, conColumnaCorte(columnasRegistro), { orden: "productos-factura" })
-    });
-  }));
   boton.addEventListener("click", excluirFacturas);
   actualizarSeleccion();
 }
@@ -379,14 +381,16 @@ function registrosExcluidos() {
 }
 
 function renderExclusiones(el) {
+  const editable = !nubeAlmacen.activa || nubeAlmacen.permisoEdicion();
   const cols = conColumnaCorte([
-    ["seleccion", "Seleccionar", item => casilla("data-excluido=" + item.indice, "Seleccionar registro " + (item.codigo || item.documento),
-      registrosSeleccionados.has(item.indice), item.reintegrable)],
+    ...(editable ? [["seleccion", "Seleccionar", item => casilla("data-excluido=" + item.indice, "Seleccionar registro " + (item.codigo || item.documento),
+      registrosSeleccionados.has(item.indice), item.reintegrable)]] : []),
     ...columnasExclusion
   ]);
   const filas = buscarEnFilas(conTipoCorte(registrosExcluidos()), cols);
-  el.innerHTML = `<div class="revision-bar"><button id="anadir-registros" class="button primary">Añadir al reporte</button>
-    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` + tabla(filas, cols, { orden: "exclusiones" });
+  el.innerHTML = (editable ? `<div class="revision-bar"><button id="anadir-registros" class="button primary">Añadir al reporte</button>
+    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` : "") + tabla(filas, cols, { orden: "exclusiones" });
+  if (!editable) return;
   const boton = $("anadir-registros");
   boton.disabled = !registrosSeleccionados.size || guardandoRevision;
   el.querySelectorAll("[data-excluido]").forEach(input => input.addEventListener("change", () => {
@@ -553,6 +557,7 @@ const asignacionesPorLinea = (lineas, nombres) => lineas.map(({ key }) => [key, 
 
 function renderPicking() {
   const publicado = !corte && pickingPublicado;
+  const editable = !publicado && (!nubeAlmacen.activa || nubeAlmacen.permisoEdicion());
   const activo = corte ?? pickingPublicado;
   const lineas = activo ? lineasDelCorte(activo.resumen) : [...encargadosPorLinea.keys()]
     .map(key => ({ key, linea: JSON.parse(key)[0], productos: [] })).sort((a, b) => ordenTexto(a.linea, b.linea));
@@ -570,14 +575,14 @@ function renderPicking() {
   el.innerHTML = `
     ${activo ? `<p class="turno-resumen"><strong>${escapeHTML(nombresCorte[activo.tipo] ?? "Corte publicado")}</strong> · ${escapeHTML(activo.fecha)}</p>`
       : '<p class="table-note">Encargados guardados para los próximos cortes.</p>'}
-    ${soloCombos ? '<p class="notice">Este corte contiene combos y no requiere asignaciones por línea. Confirma el guardado para imprimirlos.</p>' : ""}
+    ${soloCombos && editable ? '<p class="notice">Este corte contiene combos y no requiere asignaciones por línea. Confirma el guardado para imprimirlos.</p>' : ""}
     <div class="assign-grid">${lineas.map(({ key, linea, productos }, i) => `<label class="assignment">
       <strong>${escapeHTML(linea)}</strong>${activo ? `<span>${productos.length} grupos de producto</span>` : ""}
       <input type="text" data-assign="${i}" aria-label="Encargado de ${escapeHTML(linea)}" placeholder="Nombre del encargado"
-        value="${escapeHTML(asignaciones.get(key))}" ${publicado ? "readonly" : ""}>
+        value="${escapeHTML(asignaciones.get(key))}" ${editable ? "" : "readonly"}>
     </label>`).join("")}</div>
-    ${publicado ? "" : '<div class="revision-bar"><button id="guardar-encargados" class="button primary">Guardar encargados</button><p id="estado-encargados" class="table-note" role="status"></p></div>'}`;
-  if (publicado) return;
+    ${editable ? '<div class="revision-bar"><button id="guardar-encargados" class="button primary">Guardar encargados</button><p id="estado-encargados" class="table-note" role="status"></p></div>' : ""}`;
+  if (!editable) return;
   function indicarEstado() {
     let texto = "Guarda los encargados para poder imprimir.";
     if (!activo) texto = lineas.some(({ key }) => responsables.get(key) !== encargadosPorLinea.get(key))

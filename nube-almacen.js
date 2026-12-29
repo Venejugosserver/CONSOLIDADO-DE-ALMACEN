@@ -1,7 +1,10 @@
 "use strict";
 
 const nubeAlmacen = (() => {
-  const activa = new URLSearchParams(location.search).get("nube") !== "0";
+  const opciones = new URLSearchParams(location.search);
+  const consulta = opciones.has("consulta");
+  const activa = consulta || opciones.get("nube") !== "0";
+  const claveConsulta = consulta && location.hash.slice(1).split("/")[0];
   const bucket = "almacen-reportes";
   const turnos = ["mediodia", "cierre"];
   const camposArchivo = "id,nombre,tipo_mime,bytes,cargado_en";
@@ -158,8 +161,8 @@ const nubeAlmacen = (() => {
     for (const tipo of [...turnos, "ambos"]) {
       const fila = filas.find(item => item.turno === tipo);
       const importadas = tipo === "ambos"
-        ? (filas.find(item => item.turno === "cierre") ?? filas[0])?.ajustes_importados.ambos
-        : fila?.ajustes_importados[tipo];
+        ? (filas.find(item => item.turno === "cierre") ?? filas[0])?.ajustes_importados?.ambos
+        : fila?.ajustes_importados?.[tipo];
       const delTurno = eventos.filter(accion => accion.turno === tipo);
       historial.ajustesManuales[tipo] = [...(importadas ?? []), ...delTurno.map(item => item.datos)];
       if (!fila) continue;
@@ -167,7 +170,7 @@ const nubeAlmacen = (() => {
       const datos = aplicarAjustesManuales(fila.datos, nuevas.map(item => item.datos));
       const id = tipo === "mediodia" && nuevas.length ? nuevas.at(-1).id : fila.id;
       historial[tipo] = { id, datos:{...datos, idLocal:id}, decimal:fila.decimal, mediodiaId:fila.mediodia_id,
-        ...(tipo === "mediodia" ? {referencia:ampliarReferenciaMediodia(fila.referencia, datos)} : {}) };
+        ...(tipo === "mediodia" && fila.referencia ? {referencia:ampliarReferenciaMediodia(fila.referencia, datos)} : {}) };
     }
     if (historial.mediodia) delete historial.referenciaCompartida;
     return historial;
@@ -395,6 +398,7 @@ const nubeAlmacen = (() => {
       $("cuenta-nube").textContent = sesion.user.email;
       $("importar-nube").hidden = rol !== "edicion";
       $("importar-copia-github").hidden = rol !== "edicion";
+      $("gestion-enlace").hidden = rol !== "edicion";
       $("modo-consulta").hidden = rol !== "consulta";
       const anterior = localStorage.getItem("almacen.nube.fecha");
       const seguir = localStorage.getItem("almacen.nube.seguir") !== "0";
@@ -450,6 +454,9 @@ const nubeAlmacen = (() => {
     responsables.clear();
     fuentes.splice(0, fuentes.length, ...tiposFuente);
     $("print-area").replaceChildren();
+    $("gestion-enlace").open = false;
+    $("enlace-consulta").value = "";
+    $("etiqueta-enlace").hidden = true;
     document.documentElement.dataset.accesoNube = "pendiente";
     $("almacen-aplicacion").hidden = true;
     $("inicio-nube").hidden = false;
@@ -468,17 +475,178 @@ const nubeAlmacen = (() => {
         document.head.append(sdk);
       });
     }
-    cliente = globalThis.supabase.createClient(configuracionNube.url, configuracionNube.clavePublica,
-      {auth:{storageKey:"venejugos-almacen-supabase"}});
+    const auth = consulta ? {persistSession:false, autoRefreshToken:false, detectSessionInUrl:false}
+      : {storageKey:"venejugos-almacen-supabase"};
+    cliente = globalThis.supabase.createClient(configuracionNube.url, configuracionNube.clavePublica, {auth});
   }
 
+  function prepararGestionEnlace() {
+    const panel = $("gestion-enlace");
+    const campo = $("enlace-consulta");
+    const estado = $("estado-enlace");
+    const botones = ["copiar-enlace", "renovar-enlace", "desactivar-enlace"].map($);
+    const [copiar, renovar, desactivar] = botones;
+    let gestionando = false;
+    async function gestionar(accion) {
+      if (!permisoEdicion() || gestionando) return;
+      gestionando = true;
+      const sesion = estadoSesion;
+      botones.forEach(boton => { boton.disabled = true; });
+      estado.textContent = "Consultando el enlace…";
+      try {
+        const clave = resultado(await cliente.rpc("almacen_enlace_consulta", {accion}));
+        if (estadoSesion !== sesion) return;
+        const url = new URL("./?consulta=1", location.href);
+        url.hash = clave ?? "";
+        campo.value = clave ? url.href : "";
+        $("etiqueta-enlace").hidden = !clave;
+        estado.textContent = clave ? "Enlace activo." : "El enlace está desactivado.";
+      } catch {
+        if (estadoSesion === sesion) estado.textContent = "No se pudo consultar el enlace. Intenta de nuevo.";
+      } finally {
+        gestionando = false;
+        renovar.textContent = campo.value ? "Renovar enlace" : "Generar enlace";
+        copiar.disabled = desactivar.disabled = !campo.value;
+        renovar.disabled = !permisoEdicion();
+      }
+    }
+    panel.addEventListener("toggle", () => { if (panel.open) gestionar("leer"); });
+    copiar.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(campo.value);
+        estado.textContent = "Enlace copiado.";
+      } catch {
+        campo.select();
+        estado.textContent = "Copia el enlace seleccionado.";
+      }
+    });
+    renovar.addEventListener("click", async () => {
+      if (!campo.value || await avisarModal("Renovar enlace", "El enlace anterior dejará de funcionar.", {confirmar:true})) {
+        await gestionar("renovar");
+      }
+    });
+    desactivar.addEventListener("click", async () => {
+      if (await avisarModal("Desactivar enlace", "Se cerrará el acceso de quienes estén consultando el corte.", {confirmar:true})) {
+        await gestionar("desactivar");
+      }
+    });
+  }
+
+  async function iniciarConsulta() {
+    const estado = $("estado-consulta");
+    const selector = $("consulta-turno");
+    let revision = null, ultimo = null, disponibles = {};
+    let conectado = false, actualizandoConsulta = false, otraActualizacion = false;
+
+    function mostrarEstadoConsulta() {
+      estado.textContent = corte ? nombresCorte[corte.tipo] + " · " + corte.fecha + " · Consulta en vivo"
+        : "Esperando que almacén procese el primer corte.";
+    }
+
+    function presentarTurno() {
+      const datos = disponibles[selector.value];
+      if (!datos) return;
+      presentarCorte(datos, Boolean(corte));
+      mostrarEstadoConsulta();
+    }
+
+    function cerrarConsulta(texto) {
+      conectado = false;
+      clearInterval(sondeo);
+      if (canal) cliente.removeChannel(canal);
+      canal = null;
+      disponibles = {};
+      $("aviso-modal").close();
+      invalidar();
+      $("almacen-aplicacion").hidden = true;
+      $("inicio-nube").hidden = false;
+      $("estado-acceso-nube").textContent = texto;
+      document.documentElement.dataset.accesoNube = "pendiente";
+    }
+
+    async function actualizarConsulta() {
+      if (!conectado) return;
+      if (actualizandoConsulta) {
+        otraActualizacion = true;
+        return;
+      }
+      actualizandoConsulta = true;
+      try {
+        const datos = resultado(await cliente.rpc("almacen_consultar_en_vivo", {
+          enlace:claveConsulta, revision_conocida:revision
+        }).abortSignal(AbortSignal.timeout(12000)));
+        if (!datos) return cerrarConsulta("El enlace de consulta ya no está vigente. Pide un enlace actualizado.");
+        if (datos.revision === revision) return mostrarEstadoConsulta();
+        const filas = datos.cortes.map(fila => ({...fila, datos:{
+          ...fila.datos, resumen:resumirVentas(fila.datos.validas, []), columnasCombo:[]
+        }}));
+        const jornada = historialDesdeFilas(filas, datos.ajustes);
+        disponibles = Object.fromEntries(turnos.filter(turno => jornada[turno]).map(turno => [turno, jornada[turno].datos]));
+        const ambos = consolidarCortes(datos.fecha, jornada);
+        if (ambos) disponibles.ambos = ambos;
+        const previo = selector.value;
+        selector.replaceChildren(...Object.keys(disponibles).map(turno => new Option(nombresCorte[turno], turno)));
+        $("consulta-turnos").hidden = !selector.options.length;
+        selector.value = datos.ultimo === ultimo && disponibles[previo] ? previo : datos.turno ?? "";
+        if (selector.value) presentarTurno();
+        else {
+          invalidar();
+          mostrarEstadoConsulta();
+        }
+        ultimo = datos.ultimo;
+        revision = datos.revision;
+        $("inicio-nube").hidden = true;
+        $("almacen-aplicacion").hidden = false;
+        document.documentElement.dataset.accesoNube = "conectado";
+      } catch {
+        const aviso = "La conexión se interrumpió. Reintentando…";
+        estado.textContent = aviso;
+        $("estado-acceso-nube").textContent = aviso;
+      } finally {
+        actualizandoConsulta = false;
+        if (otraActualizacion) {
+          otraActualizacion = false;
+          void actualizarConsulta();
+        }
+      }
+    }
+
+    $("inicio-nube").hidden = false;
+    $("acceso-nube").hidden = true;
+    $("titulo-nube").textContent = "Consulta de almacén";
+    $("estado-acceso-nube").textContent = "Abriendo el enlace de consulta…";
+    if (!/^[0-9a-f]{64}$/.test(claveConsulta)) return cerrarConsulta("Pide el enlace completo de consulta a almacén.");
+    await cargarCliente();
+    conectado = true;
+    $("consulta-en-vivo").hidden = false;
+    $("nota-sincronizacion").textContent = "Consulta en vivo";
+    selector.addEventListener("change", presentarTurno);
+    canal = cliente.channel("almacen-consulta").on("postgres_changes", {
+      event:"UPDATE", schema:"public", table:"almacen_avisos", filter:"clave=eq.consulta-en-vivo"
+    }, actualizarConsulta).subscribe(estadoCanal => {
+      if (estadoCanal === "SUBSCRIBED") void actualizarConsulta();
+    });
+    sondeo = setInterval(actualizarConsulta, 10000);
+    window.addEventListener("online", actualizarConsulta);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void actualizarConsulta(); });
+    await actualizarConsulta();
+  }
+
+  const permisoEdicion = () => rol === "edicion";
+
   async function iniciar(recuperarGitHub) {
+    if (consulta) {
+      try { await iniciarConsulta(); }
+      catch (error) { $("estado-acceso-nube").textContent = error.message; }
+      return;
+    }
     cerrarVista("Conectando con Supabase…");
     $("github-sincronizacion").hidden = true;
     $("panel-nube").hidden = false;
     $("nota-sincronizacion").textContent = "Sincronización con Supabase";
     try {
       await cargarCliente();
+      prepararGestionEnlace();
       await iniciarSesion(resultado(await cliente.auth.getSession()).session);
       cliente.auth.onAuthStateChange((evento, sesion) => {
         if (evento === "SIGNED_OUT") cerrarVista();
@@ -695,7 +863,7 @@ const nubeAlmacen = (() => {
     }
   }
 
-  return {activa, iniciar, permisoEdicion:() => rol === "edicion", lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
+  return {activa, consulta, claveConsulta, iniciar, permisoEdicion, lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
     leer:clave => cache.get(clave), historial, seleccionarOtraCarga, guardarCarga, guardarMaestro, guardarCorte, guardarRevision,
     archivosDeCorte, descargar, programar, mostrarRevisionPendiente};
 })();

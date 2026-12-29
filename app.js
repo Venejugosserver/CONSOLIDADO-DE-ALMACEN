@@ -574,11 +574,13 @@ function invalidar() {
   document.dispatchEvent(new Event("almacen:vista"));
 }
 
-function presentarCorte(resultado) {
+function presentarCorte(resultado, conservarVista = false) {
   corte = resultado;
-  tab = "detalle";
+  if (!conservarVista) {
+    tab = "detalle";
+    reiniciarRevision();
+  }
   cargarResponsables();
-  reiniciarRevision();
   renderCorte();
   renderPicking();
   renderFacturacion();
@@ -848,13 +850,32 @@ $("maestro-archivo").addEventListener("change", event => {
   const archivo = event.target.files[0];
   if (archivo) cargarMaestro(archivo);
 });
-const enlacesSecciones = [...document.querySelectorAll(".sidebar nav a")];
+const secciones = [...document.querySelectorAll(".sidebar nav a")].map(enlace => ({
+  enlace, id: enlace.hash.slice(1)
+}));
+const seccionesConsulta = new Set(["validacion", "picking", "facturacion"]);
+
+if (nubeAlmacen.consulta) {
+  const prefijo = "#" + nubeAlmacen.claveConsulta + "/";
+  for (const { enlace, id } of secciones) {
+    enlace.hidden = !seccionesConsulta.has(id);
+    if (!enlace.hidden) enlace.href = prefijo + id;
+  }
+  document.querySelector(".brand").href = prefijo + "validacion";
+  $("picking-titulo").nextElementSibling.textContent = "Consulta los encargados asignados a cada línea.";
+  $("validation-body").querySelector("p").textContent = "Los cortes aparecerán aquí automáticamente después de procesarlos.";
+}
 
 function navegarSeccion() {
-  const vista = enlacesSecciones.find(enlace => enlace.hash === location.hash)?.hash ?? "#inicio";
-  for (const enlace of enlacesSecciones) {
-    const activa = enlace.hash === vista;
-    $(enlace.hash.slice(1)).hidden = !activa;
+  if (nubeAlmacen.consulta && location.hash.slice(1).split("/")[0] !== nubeAlmacen.claveConsulta) {
+    location.reload();
+    return;
+  }
+  const predeterminada = nubeAlmacen.consulta ? "validacion" : "inicio";
+  const vista = secciones.find(({ enlace }) => !enlace.hidden && enlace.hash === location.hash)?.id ?? predeterminada;
+  for (const { enlace, id } of secciones) {
+    const activa = id === vista;
+    $(id).hidden = !activa;
     enlace.classList.toggle("active", activa);
     if (activa) enlace.setAttribute("aria-current", "page");
     else enlace.removeAttribute("aria-current");
@@ -862,7 +883,7 @@ function navegarSeccion() {
   window.scrollTo(0, 0);
 }
 
-if (location.hash && location.hash !== "#inicio") {
+if (!nubeAlmacen.consulta && location.hash && location.hash !== "#inicio") {
   history.replaceState(history.state, "", location.pathname + location.search);
 }
 window.addEventListener("hashchange", navegarSeccion);

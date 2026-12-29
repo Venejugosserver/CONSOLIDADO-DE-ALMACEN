@@ -3,19 +3,23 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#223a82">
+<meta name="referrer" content="no-referrer">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=27">
+<link rel="stylesheet" href="./styles.css?v=28">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=23"></script>
 <script defer src="./reportes.js?v=23"></script>
 <script defer src="./nube-config.js?v=24"></script>
-<script defer src="./nube-almacen.js?v=27"></script>
-<script defer src="./vistas.js?v=24"></script>
-<script defer src="./app.js?v=27"></script>
+<script defer src="./nube-almacen.js?v=28"></script>
+<script defer src="./vistas.js?v=28"></script>
+<script defer src="./app.js?v=28"></script>
 <script defer src="./clientes.js?v=20"></script>
 <script defer src="./sincronizacion.js?v=26"></script>
 <script defer src="./admin.js?v=27"></script>
-<script>if (new URLSearchParams(location.search).get("nube") !== "0") document.documentElement.dataset.accesoNube = "pendiente";</script>
+<script>
+  const opcionesAcceso = new URLSearchParams(location.search);
+  if (opcionesAcceso.get("nube") !== "0" || opcionesAcceso.has("consulta")) document.documentElement.dataset.accesoNube = "pendiente";
+</script>
 </head>
 <body>
 <section id="inicio-nube" class="panel acceso-nube" aria-labelledby="titulo-nube" hidden>
@@ -49,6 +53,10 @@
     <div id="corte-en-vivo" class="corte-en-vivo" hidden>
       <label><input id="seguir-ultimo-corte" type="checkbox" checked> Seguir el último corte</label>
       <p id="estado-corte-compartido" role="status">Conectando…</p>
+    </div>
+    <div id="consulta-en-vivo" class="corte-en-vivo" hidden>
+      <p id="estado-consulta" role="status">Conectando…</p>
+      <label id="consulta-turnos" hidden>Turno <select id="consulta-turno" aria-label="Turno"></select></label>
     </div>
     <section class="panel" id="inicio" aria-labelledby="carga-titulo">
       <div class="panel-head">
@@ -113,6 +121,17 @@
         </div>
         <p id="estado-nube" class="table-note" role="status">Conectando…</p>
       </section>
+      <details id="gestion-enlace" class="sync-panel" hidden>
+        <summary>Enlace de consulta en vivo</summary>
+        <p class="table-note">Cualquiera con el enlace puede consultar la última jornada sin iniciar sesión.</p>
+        <label id="etiqueta-enlace" hidden>Enlace para compartir<input id="enlace-consulta" type="url" readonly spellcheck="false"></label>
+        <div class="github-actions">
+          <button id="copiar-enlace" class="button primary" type="button" disabled>Copiar enlace</button>
+          <button id="renovar-enlace" class="button secondary" type="button" disabled>Renovar enlace</button>
+          <button id="desactivar-enlace" class="button secondary" type="button" disabled>Desactivar enlace</button>
+        </div>
+        <p id="estado-enlace" class="table-note" role="status"></p>
+      </details>
       <section id="github-sincronizacion" aria-labelledby="sync-title" class="sync-panel">
         <h3 id="sync-title">Sincronización de datos</h3>
         <p class="table-note"><a href="./">Abrir Almacén con Supabase</a></p>

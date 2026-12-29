@@ -32,6 +32,8 @@ Abre el enlace principal e inicia sesión con tu cuenta autorizada de Almacén. 
 
 En **Carga de Datos → Archivos cargados**, elige **Mediodía** o **Cierre del día** para descargar los originales del turno. Los borradores y los archivos procesados de ambos turnos se guardan por separado.
 
+En **Administración → Enlace de consulta en vivo**, una cuenta de edición puede copiar el enlace activo, renovarlo o desactivarlo. Cualquiera que tenga ese enlace puede entrar sin cuenta y consultar la última jornada procesada. La vista sigue el último corte y permite elegir entre los turnos publicados de esa jornada. Muestra validación, picking y facturación, con las exclusiones y las asignaciones guardadas. El maestro, los archivos originales, la carga de documentos y la edición requieren la cuenta de Almacén.
+
 Desde el navegador donde se guardaron los datos anteriores, abre **Administración → Importar datos de este navegador** e inicia la importación con una cuenta de edición. Puedes repetirla en otros equipos que tengan históricos. Si ya existe un corte para la misma fecha y turno en Supabase, se conserva la versión de Supabase. El resumen indica cuántos cortes y archivos pudo recuperar del navegador. La rutina diaria usa Supabase y los archivos se almacenan en un bucket privado.
 
 En **Administración → Importar copia de GitHub** puedes recuperar la última copia publicada desde cualquier equipo. Escribe la frase original de cifrado en el formulario o usa la clave que ya esté guardada en ese navegador. Revisa la fecha de la copia antes de confirmar. La importación recupera los datos disponibles de esa publicación, que puede contener una referencia de mediodía sin sus archivos originales.

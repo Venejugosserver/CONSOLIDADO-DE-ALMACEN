@@ -408,3 +408,8 @@ body:has(#clientes-pantalla[open]) { overflow: hidden; }
 
 .corte-en-vivo label { display: inline-flex; align-items: center; gap: 6px; }
 .corte-en-vivo p { color: var(--muted); }
+.sidebar nav a[hidden], #consulta-turnos[hidden] { display: none; }
+#consulta-turno { min-height: 34px; }
+#gestion-enlace summary { cursor: pointer; font-weight: 700; }
+#gestion-enlace > label:not([hidden]) { display: grid; gap: 6px; margin: 12px 0; }
+#gestion-enlace .github-actions { flex-wrap: wrap; }
