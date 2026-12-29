@@ -239,6 +239,9 @@ function mostrarAvisoImpresion() {
   if (corte?.incidencias.some(item => item.tipo === "Error")) {
     return avisarModal("Revisa los registros excluidos", "Corrige los errores del corte antes de imprimir.");
   }
+  if (nubeAlmacen.consulta) {
+    return avisarModal("Impresión pendiente", "Almacén debe guardar los encargados del corte antes de imprimir.");
+  }
   return avisarModal("Guarda los encargados", corte?.resumen.length
     ? "Completa las asignaciones en Picking por línea y pulsa Guardar encargados antes de imprimir."
     : "En Picking por línea, pulsa Guardar encargados y confirma el corte antes de imprimir los combos.");
@@ -568,7 +571,9 @@ function renderPicking() {
     el.className = "empty";
     el.innerHTML = drawIcon("box") + (activo
       ? "<strong>Sin productos para separar</strong><p>El corte no contiene cantidades válidas para picking.</p>"
-      : "<strong>Sin líneas para asignar</strong><p>Procesa un corte para preparar las hojas de picking.</p>");
+      : "<strong>Sin líneas para asignar</strong><p>" + (nubeAlmacen.consulta
+        ? "Las hojas de picking aparecerán cuando almacén procese un corte."
+        : "Procesa un corte para preparar las hojas de picking.") + "</p>");
     return;
   }
   el.className = "";
@@ -638,7 +643,8 @@ function renderControlesImpresion() {
       </span>
       <button id="print-combos" class="button primary" ${combos.length ? "" : "disabled"}>${drawIcon("clipboard")} Imprimir combos</button>
     </div>
-  </div>${guardados ? "" : '<button id="aviso-impresion" class="text-button">Guarda los encargados antes de imprimir</button>'}`;
+  </div>${guardados ? "" : `<button id="aviso-impresion" class="text-button">${nubeAlmacen.consulta
+    ? "Esperando que almacén guarde los encargados" : "Guarda los encargados antes de imprimir"}</button>`}`;
   const filtro = $("print-filter");
   const imprimir = $("print");
   filtro.addEventListener("change", () => { imprimir.disabled = !guardados || !encargados.has(filtro.value); });
