@@ -77,7 +77,10 @@
     }
   }
 
-  if (nubeAlmacen.activa) nubeAlmacen.iniciar();
+  if (nubeAlmacen.activa) {
+    const recuperarGitHub = iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion }, true);
+    nubeAlmacen.iniciar(recuperarGitHub);
+  }
   else {
     cargarPickingPublicado();
     iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion });

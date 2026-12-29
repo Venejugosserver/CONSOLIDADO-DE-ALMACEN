@@ -174,9 +174,9 @@ function abrirBaseReportes(legado = false) {
   return baseReportes;
 }
 
-async function operarReporte(index, modo, operacion, { marcarCambios = true } = {}) {
-  if (nubeAlmacen.activa && modo === "readonly") return operacion(null, nubeAlmacen.leer(index));
-  const db = await abrirBaseReportes();
+async function operarReporte(index, modo, operacion, { marcarCambios = true, legado = false } = {}) {
+  if (nubeAlmacen.activa && !legado && modo === "readonly") return operacion(null, nubeAlmacen.leer(index));
+  const db = await abrirBaseReportes(legado);
   return new Promise((resolve, reject) => {
     const tx = db.transaction("archivos", modo);
     const almacen = tx.objectStore("archivos");

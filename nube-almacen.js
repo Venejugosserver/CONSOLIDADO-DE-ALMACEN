@@ -333,6 +333,7 @@ const nubeAlmacen = (() => {
       estadoSesion++;
       $("cuenta-nube").textContent = sesion.user.email;
       $("importar-nube").hidden = rol !== "edicion";
+      $("importar-copia-github").hidden = rol !== "edicion";
       $("modo-consulta").hidden = rol !== "consulta";
       const anterior = localStorage.getItem("almacen.nube.fecha");
       if (anterior) {
@@ -412,7 +413,7 @@ const nubeAlmacen = (() => {
       {auth:{storageKey:"venejugos-almacen-supabase"}});
   }
 
-  async function iniciar() {
+  async function iniciar(recuperarGitHub) {
     cerrarVista("Conectando con Supabase…");
     $("github-sincronizacion").hidden = true;
     $("panel-nube").hidden = false;
@@ -447,6 +448,8 @@ const nubeAlmacen = (() => {
         cerrarVista();
       });
       $("importar-nube").addEventListener("click", () => importar().catch(error => actualizarEstado(error.message, true)));
+      $("importar-copia-github").addEventListener("click", () =>
+        importar(recuperarGitHub).catch(error => avisarModal("No se pudo completar la importación", error.message)));
       window.addEventListener("focus", () => programar());
       window.addEventListener("online", () => programar());
       $("cut-date").addEventListener("change", guardarPreferencia);
@@ -489,27 +492,55 @@ const nubeAlmacen = (() => {
     });
   }
 
-  async function importar() {
+  async function abrirCopiaDeGitHub(recuperarGitHub) {
+    const abrir = await avisarModal("Abrir la última copia de GitHub",
+      "Escribe la frase que usaste para proteger la copia o déjala vacía si ya está guardada en este navegador.", {
+        confirmar: true,
+        contenido: '<label>Frase para proteger datos<input id="frase-importacion-github" type="password" autocomplete="off"></label>'
+      });
+    const campo = $("frase-importacion-github");
+    const frase = campo.value;
+    campo.value = "";
+    if (!abrir) return null;
+    actualizarEstado("Abriendo la última copia cifrada de GitHub…");
+    return recuperarGitHub(frase);
+  }
+
+  async function importar(recuperarGitHub) {
     exigirEdicion();
     if (importando) return;
     importando = true;
     $("importar-nube").disabled = true;
+    $("importar-copia-github").disabled = true;
     try {
-      const local = await leerNavegadorOriginal();
+      const desdeGitHub = Boolean(recuperarGitHub);
+      const copia = desdeGitHub ? await abrirCopiaDeGitHub(recuperarGitHub) : { registros: await leerNavegadorOriginal(), avisos: [] };
+      if (!copia) return;
+      const local = copia.registros;
       const jornadas = new Map([...local].filter(([clave]) => /^cortes:\d{4}-\d{2}-\d{2}$/.test(clave)));
-      for (const clave of Object.keys(localStorage)) {
-        const fecha = /^almacen\.mediodia\.v1:(\d{4}-\d{2}-\d{2})$/.exec(clave)?.[1];
-        if (fecha && leerMediodiaAnterior(fecha) && !jornadas.has("cortes:" + fecha)) jornadas.set("cortes:" + fecha, {});
+      if (!desdeGitHub) {
+        for (const clave of Object.keys(localStorage)) {
+          const fecha = /^almacen\.mediodia\.v1:(\d{4}-\d{2}-\d{2})$/.exec(clave)?.[1];
+          if (fecha && leerMediodiaAnterior(fecha) && !jornadas.has("cortes:" + fecha)) jornadas.set("cortes:" + fecha, {});
+        }
       }
       const maestro = local.get("maestro-clientes");
       const encargados = local.get("encargados-por-linea") ?? [];
       const actuales = tiposFuente.map((_, i) => local.get(i));
       if (!jornadas.size && !maestro && !encargados.length && !actuales.some(Boolean)) {
-        throw new Error("Este navegador no tiene datos anteriores de Almacén. Abre este enlace en el equipo que conserva el histórico.");
+        throw new Error(desdeGitHub ? "La copia de GitHub no contiene datos que se puedan importar." :
+          "Este navegador no tiene datos anteriores de Almacén. Abre este enlace en el equipo que conserva el histórico.");
       }
-      if (!await avisarModal("Importar el histórico de este navegador",
-        "Se copiarán los cortes, sus originales, el maestro de clientes y los encargados disponibles. Si ya hay datos para un corte en Supabase, se conserva la versión de Supabase.",
-        {confirmar:true})) return;
+      const vista = local.get("sync:preferencias");
+      const origen = desdeGitHub ? "la copia de GitHub" : "este navegador";
+      const fecha = desdeGitHub && fechaISO(vista?.fecha);
+      if (!await avisarModal(desdeGitHub ? "Importar la copia de GitHub" : "Importar el histórico de este navegador",
+        (fecha ? `La copia corresponde a la jornada del ${fecha}. ` : "") +
+        "Se copiarán los cortes, originales, maestro y encargados disponibles. Si ya existe un corte en Supabase, se conserva esa versión." +
+        (copia.avisos.length ? " " + copia.avisos.join(" ") : ""), { confirmar: true })) {
+        if (desdeGitHub) actualizarEstado("Importación cancelada.");
+        return;
+      }
       const archivos = new Map();
       async function original(registro) {
         if (!registro?.archivo) return null;
@@ -519,10 +550,11 @@ const nubeAlmacen = (() => {
       }
       const importarFila = (tabla, datos, conflicto) => cliente.from(tabla)
         .upsert(datos, {onConflict:conflicto, ignoreDuplicates:true}).select().then(resultado);
-      actualizarEstado("Importando los datos de este navegador…");
+      actualizarEstado("Importando los datos de " + origen + "…");
+      let maestros = 0;
       if (maestro?.archivo) {
         const meta = await original(maestro);
-        await importarFila("almacen_maestro", {id:true, archivo_id:meta.id, hojas:maestro.hojas}, "id");
+        maestros = (await importarFila("almacen_maestro", {id:true, archivo_id:meta.id, hojas:maestro.hojas}, "id")).length;
       }
       if (encargados.length) await importarFila("almacen_encargados",
         encargados.filter(([, nombre]) => nombre?.trim()).map(([linea, nombre]) => ({linea, nombre})), "linea");
@@ -533,7 +565,7 @@ const nubeAlmacen = (() => {
       for (const [clave, contenido] of [...jornadas].sort(([a], [b]) => a.localeCompare(b))) {
         const fecha = clave.slice(7);
         actualizarEstado("Importando la jornada del " + fecha + "…");
-        const referencia = referenciaDelMediodia(fecha, contenido, true);
+        const referencia = referenciaDelMediodia(fecha, contenido, !desdeGitHub);
         const mediodiaId = idDelMediodia(contenido) ?? (referencia ? crypto.randomUUID() : null);
         if (referencia && mediodiaId && !contenido.mediodia) {
           await importarFila("almacen_referencias", {fecha, mediodia_id:mediodiaId, datos:referencia}, "fecha");
@@ -567,20 +599,28 @@ const nubeAlmacen = (() => {
           originales += insertados.length ? guardados.length : 0;
         }
       }
-      const vista = local.get("sync:preferencias");
-      if (fechaISO(vista?.fecha) && turnos.includes(vista.tipo)) {
+      let cargasCopiadas = 0;
+      const turnoGuardado = turnos.includes(vista?.tipo) ? vista.tipo : vista?.corte?.tipo;
+      if (fechaISO(vista?.fecha) && turnos.includes(turnoGuardado)) {
         for (let origen = 0; origen < actuales.length; origen++) {
           const meta = await original(actuales[origen]);
-          if (meta) await importarFila("almacen_cargas", {fecha:vista.fecha, turno:vista.tipo, origen,
-            archivo_id:meta.id, configuracion:actuales[origen].configuracion ?? {}}, "fecha,turno,origen");
+          if (meta) cargasCopiadas += (await importarFila("almacen_cargas", {fecha:vista.fecha, turno:turnoGuardado, origen,
+            archivo_id:meta.id, configuracion:actuales[origen].configuracion ?? {}}, "fecha,turno,origen")).length;
         }
+      }
+      if (desdeGitHub && fecha) {
+        $("cut-date").value = fecha;
+        if (turnos.includes(turnoGuardado)) $(turnoGuardado === "mediodia" ? "cut-midday" : "cut-close").checked = true;
+        guardarPreferencia();
       }
       await actualizar({forzar:true});
       await avisarModal("Importación completada", `Cortes copiados: ${cantidad}. Originales asociados: ${originales}. Cortes ya existentes: ${omitidos}.` +
-        (sinOriginales ? ` Originales esperados que este navegador ya no conserva: ${sinOriginales}.` : ""));
+        (desdeGitHub ? ` Archivos de la carga copiados: ${cargasCopiadas}. Maestro copiado: ${maestros}.` : "") +
+        (sinOriginales ? ` Originales esperados que ${origen} ya no conserva: ${sinOriginales}.` : ""));
     } finally {
       importando = false;
       $("importar-nube").disabled = false;
+      $("importar-copia-github").disabled = false;
       renderFuentes();
       programar();
     }

@@ -11,7 +11,7 @@ function turnoSincronizacion(ahora) {
   return partes.year + "-" + partes.month + "-" + partes.day + ":" + Math.floor(minutos / 5);
 }
 
-function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion }) {
+function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion }, soloImportar = false) {
   const repositorio = "Venejugosserver/CONSOLIDADO-DE-ALMACEN";
   const ubicacion = "almacen-sync/copia-v2.bin";
   const indiceDiario = "almacen-sync/diario.json";
@@ -237,6 +237,47 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
     }));
   }
 
+  async function recuperarParaImportar(frase) {
+    const datos = { repo: repositorio, branch: config?.branch ?? "main", token: "" };
+    validarConfiguracion(datos);
+    const previa = !frase && await operarReporte(claveDeAcceso(datos), "readonly", (_, valor) => valor, { legado: true });
+    if (!frase && !previa) throw new Error("Escribe la frase original con la que protegiste la copia de GitHub.");
+
+    const rama = await verificarRama(datos);
+    const remota = await consultarCopia(datos, rama.commit.sha);
+    if (!remota) throw new Error("GitHub no tiene una copia publicada en la rama «" + datos.branch + "».");
+    const cabecera = leerCabecera(await descargarArchivo(datos, remota));
+    const acceso = frase ? { sal: cabecera.sal, clave: await derivarClave(frase, cabecera.sal) } : previa;
+    const copia = await desempaquetar(await descifrarCopia(datos, cabecera, acceso));
+    const registros = new Map(copia.registros);
+    const avisos = [];
+
+    for (const [clave, referencia] of copia.referencias) {
+      const destino = "cortes:" + clave.slice(-10);
+      const jornada = registros.get(destino) ?? {};
+      if (!jornada.mediodia && !jornada.referenciaCompartida) {
+        registros.set(destino, { ...jornada, referenciaCompartida: { id: copia.dia?.mediodiaId, datos: JSON.parse(referencia) } });
+      }
+    }
+    if (copia.dia) {
+      const { fecha, ajustes } = copia.dia;
+      const destino = "cortes:" + fecha;
+      let reconstruidos = {};
+      try {
+        reconstruidos = await reconstruirCortes(copia);
+      } catch (error) {
+        avisos.push("No se pudieron reconstruir los cortes de la copia. " + error.message);
+      }
+      registros.set(destino, { ...registros.get(destino), ...reconstruidos, ajustesManuales: ajustes });
+      for (const tipo of Object.keys(reconstruidos)) {
+        for (const [indice, archivo] of copia.registros.filter(([clave]) => esReporte(clave))) {
+          registros.set(claveArchivoCorte(fecha, tipo, indice), archivo);
+        }
+      }
+    }
+    return { registros, avisos };
+  }
+
   async function aplicarVista(vista) {
     if (!vista) return;
     if (fechaISO(vista.fecha)) $("cut-date").value = vista.fecha;
@@ -362,7 +403,7 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
         // Una clave distinta o una copia alterada fallan la autenticación.
       }
     }
-    throw new Error("La clave no coincide con la copia cifrada. Escribe la misma clave del primer equipo y guarda la conexión.");
+    throw new Error("La clave no coincide con la copia cifrada. Usa la frase con la que publicaste esa copia.");
   }
 
   const esperaAgotada = error => error?.name === "TimeoutError" || error?.name === "AbortError";
@@ -686,6 +727,8 @@ function iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, va
       controles.forEach(control => { control.disabled = false; });
     }
   }
+
+  if (soloImportar) return recuperarParaImportar;
 
   form.addEventListener("submit", async event => {
     event.preventDefault();

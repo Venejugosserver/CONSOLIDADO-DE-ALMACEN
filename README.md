@@ -32,6 +32,8 @@ Abre la herramienta con `?nube=1` e inicia sesión con tu cuenta autorizada de A
 
 Desde el navegador donde se guardaron los datos anteriores, abre **Administración → Importar datos de este navegador** e inicia la importación con una cuenta de edición. Puedes repetirla en otros equipos que tengan históricos. Si ya existe un corte para la misma fecha y turno en Supabase, se conserva la versión de Supabase. El resumen indica cuántos cortes y archivos pudo recuperar del navegador. La rutina diaria usa Supabase y los archivos se almacenan en un bucket privado.
 
+En **Administración → Importar copia de GitHub** puedes recuperar la última copia publicada desde cualquier equipo. Escribe la frase original de cifrado en el formulario o usa la clave que ya esté guardada en ese navegador. Revisa la fecha de la copia antes de confirmar. La importación recupera los datos disponibles de esa publicación, que puede contener una referencia de mediodía sin sus archivos originales.
+
 ### Copia anterior de GitHub
 
 1. En **Administración**, usa el repositorio público `Venejugosserver/CONSOLIDADO-DE-ALMACEN` y la rama `main`. Ingresa un token con permiso de lectura y escritura en **Contents** para este repositorio y una frase de cifrado exclusiva de al menos 16 caracteres. Pulsa **Guardar y probar conexión**. Cada navegador conserva su token y su acceso de cifrado localmente.
