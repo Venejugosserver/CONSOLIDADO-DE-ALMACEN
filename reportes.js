@@ -151,7 +151,7 @@ function camposClienteCombo(columnas) {
   };
 }
 
-function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosExcluidos) {
+function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosExcluidos, soloParaFirma) {
   const filas = [];
   const incidencias = [];
   const cantidadEnJ = cantidadesComboEnJ(fuente.headers);
@@ -191,11 +191,16 @@ function leerCombos(fuente, fecha, decimal, libros, combosMediodia, documentosEx
       continue;
     }
     if (dia !== fecha) continue;
+    const numeroFactura = normalizarDocumento(documento);
+    if (soloParaFirma.has(numeroFactura)) {
+      incidencia(motivoSoloParaFirma);
+      continue;
+    }
     if (!(unidades > 0)) {
       incidencia("Cantidad de combo vacía, sin número, cero o negativa.");
       continue;
     }
-    const excluidoPorLista = documentosExcluidos.has(normalizarDocumento(documento));
+    const excluidoPorLista = documentosExcluidos.has(numeroFactura);
     const procesadoMediodia = yaProcesada(combosMediodia, claveCorte);
     if (procesadoMediodia && !excluidoPorLista) {
       excluidos++;

@@ -80,6 +80,7 @@ function yaProcesada(conteo, clave) {
 }
 
 const normalizarDocumento = value => limpio(value).toUpperCase().replace(/^0+(?=\d+$)/, "");
+const motivoSoloParaFirma = "Factura solo para firma (Comentario Cabecera de Mobilvendor, columna CB).";
 
 function leerExclusiones(fuente, fecha, libros) {
   const documentos = new Set();
@@ -101,8 +102,10 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
   const ventasMediodia = new Map(mediodia?.ventas);
   const combosMediodia = new Map(mediodia?.combos);
   const lista = leerExclusiones(exclusiones, fecha, libros);
+  const mobilvendor = fuentes.find(fuente => fuente.nombre === "Mobilvendor");
+  const soloParaFirma = mobilvendor ? facturasSoloParaFirma(mobilvendor, fecha, libros) : new Set();
   const { filas: combos, incidencias, totalCombos, excluidos: combosExcluidos, excluidosPorLista: combosPorLista } =
-    leerCombos(catalogo, fecha, decimal, libros, combosMediodia, lista.documentos);
+    leerCombos(catalogo, fecha, decimal, libros, combosMediodia, lista.documentos, soloParaFirma);
   incidencias.push(...lista.incidencias);
   let ventasPorLista = 0;
   let ventasExcluidas = 0;
@@ -111,7 +114,6 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
   const revisadas = [];
   const duplicados = new Map();
   for (const fuente of fuentes) {
-    const soloParaFirma = fuente.nombre === "Mobilvendor" ? facturasSoloParaFirma(fuente, fecha, libros) : new Set();
     for (const fila of fuente.filas) {
       const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
       const registro = Object.fromEntries(Object.keys(campos).map(key => [key, limpio(valor(fila, fuente.mapeo[key], true))]));
@@ -127,9 +129,9 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
       const cantidadOriginal = valor(fila, fuente.mapeo.cantidad);
       const cantidad = cantidadNumerica(cantidadOriginal, decimal);
       const documento = normalizarDocumento(registro.documento);
-      if (soloParaFirma.has(documento)) {
+      if (fuente === mobilvendor && soloParaFirma.has(documento)) {
         registro.cantidad = cantidad ?? cantidadOriginal;
-        incidencia("Aviso", "Factura solo para firma (Comentario Cabecera de Mobilvendor, columna CB).", true);
+        incidencia("Aviso", motivoSoloParaFirma, true);
         continue;
       }
       if (!limpio(cantidadOriginal) || (cantidad !== null && cantidad <= 0)) {
