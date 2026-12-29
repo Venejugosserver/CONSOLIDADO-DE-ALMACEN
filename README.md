@@ -28,7 +28,7 @@ El sitio es estático y puede alojarse en GitHub Pages. Incluye SheetJS Communit
 
 ### Supabase
 
-Abre el enlace principal e inicia sesión con tu cuenta autorizada de Almacén. En el equipo que prepara el corte, selecciona la fecha y el turno, carga los reportes y pulsa **Procesar corte**. Cuando el corte se haya guardado en Supabase, la herramienta indica que está disponible en otros equipos. En el segundo equipo, deja activado **Seguir el último corte** para recibir el resultado en **Validación** sin recargar. Si seleccionas otra fecha o turno, la herramienta mantiene esa selección hasta que vuelvas a activar el seguimiento.
+Abre el enlace principal e inicia sesión con tu cuenta autorizada de Almacén. En el equipo que prepara el corte, elige los archivos. Puedes hacerlo antes de seleccionar la fecha y el turno. La herramienta guarda los archivos en Supabase para el turno seleccionado y habilita **Procesar corte** al terminar la carga. Cuando el corte se haya guardado en Supabase, la herramienta indica que está disponible en otros equipos. En el segundo equipo, deja activado **Seguir el último corte** para recibir el resultado en **Validación** sin recargar. Si seleccionas otra fecha o turno, la herramienta mantiene esa selección hasta que vuelvas a activar el seguimiento.
 
 En **Carga de Datos → Archivos cargados**, elige **Mediodía** o **Cierre del día** para descargar los originales del turno. Los borradores y los archivos procesados de ambos turnos se guardan por separado.
 

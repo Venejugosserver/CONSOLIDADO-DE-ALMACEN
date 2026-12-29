@@ -36,6 +36,11 @@ const nubeAlmacen = (() => {
     const el = $("estado-nube");
     el.textContent = texto;
     el.classList.toggle("error", error);
+    const avisoCarga = $("sync-inicio");
+    avisoCarga.textContent = error ? texto : "";
+    avisoCarga.classList.toggle("error", error);
+    avisoCarga.hidden = !error;
+    $("reintentar-sincronizacion").hidden = !error || !permisoEdicion();
   }
 
   function avisoDeInteres(clave) {
@@ -69,6 +74,11 @@ const nubeAlmacen = (() => {
   function seguirUltimoCorte(seguir) {
     $("seguir-ultimo-corte").checked = seguir;
     localStorage.setItem("almacen.nube.seguir", seguir ? "1" : "0");
+  }
+
+  function fijarJornada() {
+    seguirUltimoCorte(false);
+    guardarPreferencia();
   }
 
   function mostrarCorteCompartido(datos) {
@@ -123,10 +133,7 @@ const nubeAlmacen = (() => {
     const {fecha, turno} = alcance();
     if (!fecha || !turno) throw new Error("Selecciona una fecha y Mediodía o Cierre del día antes de cargar archivos.");
     if (fecha !== fechaCargada || turno !== turnoCargado) throw new Error("Espera a que se carguen los datos de este turno.");
-    if ($("seguir-ultimo-corte").checked) {
-      seguirUltimoCorte(false);
-      guardarPreferencia();
-    }
+    if ($("seguir-ultimo-corte").checked) fijarJornada();
     const anterior = cargas.get(origen);
     if (registro?.archivo) await guardarOriginal(registro.archivo, registro.cargadoEn, registro.id);
     const cambios = {archivo_id: registro?.id ?? null, configuracion: registro?.configuracion ?? {}, revision:crypto.randomUUID()};
@@ -326,7 +333,7 @@ const nubeAlmacen = (() => {
     exigirEdicion();
     const actual = filasCorte.find(item => item.turno === turno);
     const archivos = [...cargas.values()].filter(item => item.archivo).map(item =>
-      ({...item.archivo, origen:item.origen, configuracion:item.configuracion}));
+      ({...item.archivo, origen:item.origen, configuracion:item.configuracion})).sort((a, b) => a.origen - b.origen);
     const fuenteActual = await cliente.from("almacen_cargas").select("origen,revision").eq("fecha", fecha).eq("turno", turno).then(resultado);
     if (fuenteActual.length !== cargas.size || fuenteActual.some(item => cargas.get(item.origen)?.revision !== item.revision)) {
       programar();
@@ -378,7 +385,8 @@ const nubeAlmacen = (() => {
   }
 
   function archivosDeCorte(tipo) {
-    return filasCorte.find(item => item.fecha === alcance().fecha && item.turno === tipo)?.archivos ?? [];
+    const archivos = filasCorte.find(item => item.fecha === alcance().fecha && item.turno === tipo)?.archivos ?? [];
+    return [...archivos].sort((a, b) => a.origen - b.origen);
   }
 
   async function iniciarSesion(sesion) {
@@ -441,6 +449,7 @@ const nubeAlmacen = (() => {
     canal = null;
     cargas.clear();
     cache.clear();
+    archivosPendientes.clear();
     filasCorte = [];
     acciones = [];
     maestroId = null;
@@ -677,12 +686,9 @@ const nubeAlmacen = (() => {
       $("importar-nube").addEventListener("click", () => importar().catch(error => actualizarEstado(error.message, true)));
       $("importar-copia-github").addEventListener("click", () =>
         importar(recuperarGitHub).catch(error => avisarModal("No se pudo completar la importación", error.message)));
+      $("reintentar-sincronizacion").addEventListener("click", () => programar(0));
       window.addEventListener("focus", () => programar());
       window.addEventListener("online", () => programar());
-      const fijarJornada = () => {
-        seguirUltimoCorte(false);
-        guardarPreferencia();
-      };
       $("cut-date").addEventListener("change", fijarJornada);
       for (const input of document.querySelectorAll('input[name="cut-type"]')) input.addEventListener("change", fijarJornada);
       $("seguir-ultimo-corte").addEventListener("change", evento => {
@@ -863,7 +869,8 @@ const nubeAlmacen = (() => {
     }
   }
 
-  return {activa, consulta, claveConsulta, iniciar, permisoEdicion, lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
+  return {activa, consulta, claveConsulta, iniciar, permisoEdicion, fijarJornada,
+    lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
     leer:clave => cache.get(clave), historial, seleccionarOtraCarga, guardarCarga, guardarMaestro, guardarCorte, guardarRevision,
     archivosDeCorte, descargar, programar, mostrarRevisionPendiente};
 })();

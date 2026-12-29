@@ -5,14 +5,14 @@
 <meta name="theme-color" content="#223a82">
 <meta name="referrer" content="no-referrer">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=28">
+<link rel="stylesheet" href="./styles.css?v=30">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=23"></script>
 <script defer src="./reportes.js?v=23"></script>
 <script defer src="./nube-config.js?v=24"></script>
-<script defer src="./nube-almacen.js?v=28"></script>
+<script defer src="./nube-almacen.js?v=30"></script>
 <script defer src="./vistas.js?v=29"></script>
-<script defer src="./app.js?v=28"></script>
+<script defer src="./app.js?v=30"></script>
 <script defer src="./clientes.js?v=20"></script>
 <script defer src="./sincronizacion.js?v=26"></script>
 <script defer src="./admin.js?v=27"></script>
@@ -61,9 +61,20 @@
     <section class="panel" id="inicio" aria-labelledby="carga-titulo">
       <div class="panel-head">
         <div class="heading-icon" data-icon="upload"></div>
-        <div><h2 id="carga-titulo">Reportes de origen</h2><p>Selecciona la fecha y el turno antes de cargar los archivos.</p></div>
+        <div><h2 id="carga-titulo">Reportes de origen</h2><p>Elige los archivos y selecciona la fecha y el turno para guardarlos.</p></div>
         <button id="demo" class="button secondary"><span data-icon="flask"></span> Probar con datos de ejemplo</button>
       </div>
+      <div class="settings datos-corte">
+        <label>Fecha del corte<input type="date" id="cut-date" required></label>
+        <fieldset class="turno-corte">
+          <legend>Tipo de corte</legend>
+          <div class="opciones-turno">
+            <label><input id="cut-midday" type="radio" name="cut-type" value="mediodia" required> Mediodía</label>
+            <label><input id="cut-close" type="radio" name="cut-type" value="cierre" required> Cierre del día</label>
+          </div>
+        </fieldset>
+      </div>
+      <div id="entradas-reportes" hidden></div>
       <div class="source-grid" id="sources"></div>
       <section id="archivos-cargados" class="archivo-resumen" aria-labelledby="archivos-titulo">
         <div class="archivo-cabecera">
@@ -77,14 +88,6 @@
         <div id="archivos-lista" aria-live="polite"></div>
       </section>
       <div class="settings">
-        <label>Fecha del corte<input type="date" id="cut-date" required></label>
-        <fieldset class="turno-corte">
-          <legend>Tipo de corte</legend>
-          <div class="opciones-turno">
-            <label><input id="cut-midday" type="radio" name="cut-type" value="mediodia" required> Mediodía</label>
-            <label><input id="cut-close" type="radio" name="cut-type" value="cierre" required> Cierre del día</label>
-          </div>
-        </fieldset>
         <button id="ver-ambos" class="button secondary" type="button">Ver ambos cortes</button>
         <label>Decimales en cantidades de texto<select id="decimal"><option value=",">Coma (1.234,50)</option><option value=".">Punto (1,234.50)</option></select></label>
         <button id="run" class="button primary"><span data-icon="check"></span> Procesar corte</button>
@@ -93,6 +96,7 @@
         <p id="modo-consulta" class="table-note" hidden>Acceso de solo consulta.</p>
       <p id="load-message" class="message" role="status" hidden></p>
       <p id="sync-inicio" class="message" role="status" hidden></p>
+      <button id="reintentar-sincronizacion" class="button secondary" type="button" hidden>Reintentar sincronización</button>
     </section>
     <section class="panel" id="validacion" aria-labelledby="validacion-titulo" hidden>
       <div class="panel-head"><div class="heading-icon" data-icon="check"></div><div><h2 id="validacion-titulo">Validación del corte</h2><p>Revisa los productos consolidados, las ventas de combos y las incidencias.</p></div></div>

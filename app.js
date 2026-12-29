@@ -44,6 +44,8 @@ let guardandoMaestro = false;
 let filtroArchivos = "actuales";
 let baseReportes;
 const fuentesOcupadas = new Set();
+const archivosPendientes = new Map();
+let subiendoPendiente = false;
 const nombresCorte = { mediodia: "Mediodía", cierre: "Cierre del día", ambos: "Mediodía y cierre" };
 const tipoSeleccionado = () => document.querySelector('input[name="cut-type"]:checked')?.value;
 const claveMediodia = fecha => "almacen.mediodia.v1:" + fecha;
@@ -102,7 +104,10 @@ async function mostrarReferencia(fecha = $("cut-date").value) {
 function cambiarCorte() {
   invalidar();
   mensaje();
-  if (nubeAlmacen.activa) nubeAlmacen.seleccionarOtraCarga();
+  if (nubeAlmacen.activa) {
+    vincularArchivosPendientes();
+    nubeAlmacen.seleccionarOtraCarga();
+  }
   mostrarReferencia();
   renderArchivosCargados(fuentes);
 }
@@ -114,41 +119,120 @@ function mensaje(texto = "", error = false) {
   el.classList.toggle("error", error);
 }
 
+const jornadaElegida = () => {
+  const fecha = fechaISO($("cut-date").value);
+  const turno = tipoSeleccionado();
+  return fecha && turno ? {fecha, turno} : null;
+};
+const mismaJornada = (a, b) => a && b && a.fecha === b.fecha && a.turno === b.turno;
+
+function vincularArchivosPendientes() {
+  const jornada = jornadaElegida();
+  if (!jornada) return;
+  for (const pendiente of archivosPendientes.values()) pendiente.jornada ??= jornada;
+}
+
+function recibirArchivo(indice, archivo) {
+  if (!nubeAlmacen.activa) return cargarArchivo(indice, archivo);
+  if (!nubeAlmacen.permisoEdicion()) return;
+  limpiarEjemplo();
+  nubeAlmacen.fijarJornada();
+  archivosPendientes.set(indice, {archivo, id:crypto.randomUUID(), cargadoEn:new Date().toISOString(), jornada:jornadaElegida()});
+  renderFuentes();
+}
+
+async function subirArchivoPendiente() {
+  if (subiendoPendiente || !archivosPendientes.size || consultandoCorte || !nubeAlmacen.permisoEdicion() || !nubeAlmacen.lista()) return;
+  const jornada = jornadaElegida();
+  const entrada = [...archivosPendientes].find(([indice, pendiente]) =>
+    !pendiente.error && !fuentesOcupadas.has(indice) && mismaJornada(pendiente.jornada, jornada));
+  if (!entrada) return;
+  const [indice, pendiente] = entrada;
+  subiendoPendiente = true;
+  try {
+    const guardado = await cargarArchivo(indice, pendiente.archivo, pendiente);
+    if (archivosPendientes.get(indice) === pendiente) {
+      if (guardado) archivosPendientes.delete(indice);
+      else pendiente.error = true;
+    }
+  } finally {
+    subiendoPendiente = false;
+    renderFuentes();
+  }
+}
+
+function prepararEntradasArchivos() {
+  for (const [indice, fuente] of tiposFuente.entries()) {
+    const entrada = document.createElement("input");
+    entrada.type = "file";
+    entrada.id = "source-" + indice;
+    entrada.accept = ".xlsx,.xls,.csv";
+    entrada.setAttribute("aria-label", "Cargar " + fuente.nombre);
+    entrada.addEventListener("change", () => {
+      const archivo = entrada.files[0];
+      entrada.value = "";
+      if (archivo) recibirArchivo(indice, archivo);
+    });
+    $("entradas-reportes").append(entrada);
+  }
+}
+
 function renderFuentes() {
   const editor = !nubeAlmacen.activa || nubeAlmacen.permisoEdicion();
   const listo = !nubeAlmacen.activa || nubeAlmacen.lista();
+  const jornada = jornadaElegida();
   $("sources").innerHTML = fuentes.map((fuente, index) => {
     const ocupada = consultandoCorte || restaurandoReportes || fuentesOcupadas.has(index);
-    const deshabilitado = ocupada || !listo || !editor || (nubeAlmacen.activa && !tipoSeleccionado()) ? "disabled" : "";
+    const pendiente = archivosPendientes.get(index);
+    const puedeElegir = !ocupada && editor;
+    $("source-" + index).disabled = !puedeElegir;
+    const deshabilitado = !puedeElegir || !listo || pendiente || (nubeAlmacen.activa && !jornada) ? "disabled" : "";
+    const puedeReintentar = pendiente?.error && puedeElegir && listo && mismaJornada(pendiente.jornada, jornada);
+    const estado = pendiente ? (fuentesOcupadas.has(index) ? "Guardando en Supabase…"
+      : !pendiente.jornada ? "Selecciona una fecha y un turno para guardarlo."
+      : !mismaJornada(pendiente.jornada, jornada) ? "Pendiente para " + nombresCorte[pendiente.jornada.turno] + " del " + pendiente.jornada.fecha + "."
+      : pendiente.error ? "El archivo sigue seleccionado. Puedes reintentar la carga."
+      : "Pendiente de guardar en Supabase.") : "";
     return `
       <article class="source-card ${fuente.libro ? "loaded" : ""}" aria-busy="${ocupada}">
         <div class="source-title"><span class="source-icon">${drawIcon("table")}</span><div><h3>${fuente.nombre}</h3><p>${fuente.nota}</p></div></div>
         <p class="file-name">${fuente.libro ? escapeHTML(fuente.archivo) : "Excel o CSV · .xlsx, .xls, .csv"}</p>
         ${fuente.archivoLocal ? `<p class="source-hint">Cargado ${fechaHoraDeCarga(fuente.cargadoEn)}</p>` : ""}
-        <div class="actions"><input class="file-input" type="file" id="source-${index}" accept=".xlsx,.xls,.csv" aria-label="Cargar ${fuente.nombre}" ${deshabilitado}>
-        <label class="file-button" for="source-${index}">${fuente.libro ? "Cambiar archivo" : "Elegir archivo"}</label>
+        ${pendiente ? `<p class="file-name"><strong>${escapeHTML(pendiente.archivo.name)}</strong></p><p class="source-hint" role="status">${estado}</p>` : ""}
+        <div class="actions">
+        <button type="button" class="file-button" data-elegir="${index}" ${puedeElegir ? "" : "disabled"}>${fuente.libro || pendiente ? "Cambiar archivo" : "Elegir archivo"}</button>
+        ${puedeReintentar ? `<button type="button" class="text-button" data-reintentar="${index}">Reintentar</button>` : ""}
+        ${pendiente ? `<button type="button" class="text-button" data-descartar="${index}" ${puedeElegir ? "" : "disabled"}>Descartar selección</button>` : ""}
         ${fuente.libro ? `<button class="text-button" data-map="${index}" ${deshabilitado}>Configurar</button>` : ""}
         ${fuente.libro && !ejemplo ? `<button class="text-button" data-remove="${index}" ${deshabilitado}>Quitar</button>` : ""}</div>
       </article>`;
   }).join("");
-  fuentes.forEach((fuente, index) => {
-    $("source-" + index).addEventListener("change", event => {
-      const archivo = event.target.files[0];
-      if (archivo) cargarArchivo(index, archivo);
-    });
-  });
+  $("sources").querySelectorAll("[data-elegir]").forEach(boton => boton.addEventListener("click", () => {
+    if (nubeAlmacen.activa) nubeAlmacen.fijarJornada();
+    $("source-" + boton.dataset.elegir).click();
+  }));
+  $("sources").querySelectorAll("[data-descartar]").forEach(boton => boton.addEventListener("click", () => {
+    archivosPendientes.delete(Number(boton.dataset.descartar));
+    renderFuentes();
+  }));
+  $("sources").querySelectorAll("[data-reintentar]").forEach(boton => boton.addEventListener("click", () => {
+    archivosPendientes.get(Number(boton.dataset.reintentar)).error = false;
+    renderFuentes();
+  }));
   $("sources").querySelectorAll("[data-map]").forEach(el => el.addEventListener("click", () => abrirMapeo(Number(el.dataset.map))));
   $("sources").querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => quitarArchivo(Number(el.dataset.remove))));
   renderArchivosCargados(fuentes);
   const pendiente = consultandoCorte || restaurandoReportes || fuentesOcupadas.size > 0 || !listo;
-  $("run").disabled = pendiente || !editor;
+  const quedanArchivos = [...archivosPendientes.values()].some(item => !item.jornada || mismaJornada(item.jornada, jornada));
+  $("run").disabled = pendiente || !editor || quedanArchivos || (nubeAlmacen.activa && !jornada);
   $("ver-ambos").disabled = pendiente;
   for (const control of document.querySelectorAll('#cut-date, #decimal, input[name="cut-type"]')) {
     control.disabled = consultandoCorte || (nubeAlmacen.activa && fuentesOcupadas.size > 0);
   }
-  $("demo").disabled = $("run").disabled;
+  $("demo").disabled = pendiente || !editor || quedanArchivos;
   if (nubeAlmacen.activa) $("maestro-archivo").disabled = !editor || !listo || guardandoMaestro;
   $("demo").innerHTML = drawIcon("flask") + (ejemplo ? " Volver a mis archivos" : " Probar con datos de ejemplo");
+  if (editor && listo && quedanArchivos) queueMicrotask(subirArchivoPendiente);
 }
 
 function abrirBaseReportes(legado = false) {
@@ -396,14 +480,14 @@ async function abrirArchivo(index, archivo, id, configuracion, cargadoEn) {
   return { ...preparado, ...datos, id, archivoLocal: archivo, cargadoEn };
 }
 
-async function cargarArchivo(index, archivo) {
+async function cargarArchivo(index, archivo, seleccion) {
   if (consultandoCorte || restaurandoReportes || fuentesOcupadas.has(index)) return;
   limpiarEjemplo();
   fuentesOcupadas.add(index);
   renderFuentes();
   try {
-    const id = crypto.randomUUID();
-    const cargadoEn = new Date().toISOString();
+    const id = seleccion?.id ?? crypto.randomUUID();
+    const cargadoEn = seleccion?.cargadoEn ?? new Date().toISOString();
     const fuente = await abrirArchivo(index, archivo, id, undefined, cargadoEn);
     try {
       const registro = { archivo, id, cargadoEn };
@@ -416,6 +500,7 @@ async function cargarArchivo(index, archivo) {
     fuentes[index] = fuente;
     invalidar();
     mensaje(archivo.name + (nubeAlmacen.activa ? " guardado en Supabase." : " cargado y guardado en este navegador.") + " Revisa el mapeo en Configurar.");
+    return true;
   } catch (error) {
     mensaje("No se pudo cargar " + archivo.name + ". " + error.message, true);
   } finally {
@@ -587,7 +672,7 @@ function presentarCorte(resultado, conservarVista = false) {
 }
 
 async function consultarCorte(accion) {
-  if ($("run").disabled) return;
+  if (consultandoCorte || restaurandoReportes || fuentesOcupadas.size) return;
   consultandoCorte = true;
   renderFuentes();
   try {
@@ -892,5 +977,6 @@ $("cut-midday").checked = false;
 $("cut-close").checked = false;
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+prepararEntradasArchivos();
 const cargaInicialReportes = nubeAlmacen.activa ? Promise.resolve() : restaurarReportes();
 renderFacturacion();
