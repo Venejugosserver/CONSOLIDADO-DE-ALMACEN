@@ -70,11 +70,12 @@ function leerMediodiaAnterior(fecha) {
 }
 
 function historialCortes(fecha) {
+  if (nubeAlmacen.activa) return nubeAlmacen.historial(fecha);
   return operarReporte("cortes:" + fecha, "readonly", (_, registro) => registro ?? {});
 }
 
-function referenciaDelMediodia(fecha, historial) {
-  return historial.referenciaCompartida?.datos ?? historial.mediodia?.referencia ?? leerMediodiaAnterior(fecha);
+function referenciaDelMediodia(fecha, historial, admitirLegado = !nubeAlmacen.activa) {
+  return historial.referenciaCompartida?.datos ?? historial.mediodia?.referencia ?? (admitirLegado ? leerMediodiaAnterior(fecha) : null);
 }
 
 const idDelMediodia = historial => historial?.referenciaCompartida ? historial.referenciaCompartida.id : historial?.mediodia?.id;
@@ -88,19 +89,20 @@ async function mostrarReferencia(fecha = $("cut-date").value) {
   try {
     mediodia = referenciaDelMediodia(fecha, await historialCortes(fecha));
   } catch {
-    mediodia = leerMediodiaAnterior(fecha);
+    mediodia = nubeAlmacen.activa ? null : leerMediodiaAnterior(fecha);
   }
   if (fecha !== $("cut-date").value || tipo !== tipoSeleccionado() || ejemplo) return;
   nota.textContent = mediodia
     ? tipo === "cierre" ? "Mediodía registrado para esta fecha. El cierre excluirá las líneas ya procesadas."
       : "Ya hay un corte de mediodía para esta fecha. Al procesarlo de nuevo se actualizará la referencia del cierre."
-    : tipo === "cierre" ? "Primero procesa el corte de mediodía de esta fecha en este navegador."
-      : "El corte de mediodía quedará guardado en este navegador para preparar el cierre.";
+    : tipo === "cierre" ? "Primero procesa el corte de mediodía de esta fecha."
+      : "El corte de mediodía quedará guardado para preparar el cierre.";
 }
 
 function cambiarCorte() {
   invalidar();
   mensaje();
+  if (nubeAlmacen.activa) nubeAlmacen.seleccionarOtraCarga();
   mostrarReferencia();
   renderArchivosCargados(fuentes);
 }
@@ -113,9 +115,11 @@ function mensaje(texto = "", error = false) {
 }
 
 function renderFuentes() {
+  const editor = !nubeAlmacen.activa || nubeAlmacen.permisoEdicion();
+  const listo = !nubeAlmacen.activa || nubeAlmacen.lista();
   $("sources").innerHTML = fuentes.map((fuente, index) => {
     const ocupada = consultandoCorte || restaurandoReportes || fuentesOcupadas.has(index);
-    const deshabilitado = ocupada ? "disabled" : "";
+    const deshabilitado = ocupada || !listo || !editor || (nubeAlmacen.activa && !tipoSeleccionado()) ? "disabled" : "";
     return `
       <article class="source-card ${fuente.libro ? "loaded" : ""}" aria-busy="${ocupada}">
         <div class="source-title"><span class="source-icon">${drawIcon("table")}</span><div><h3>${fuente.nombre}</h3><p>${fuente.nota}</p></div></div>
@@ -136,16 +140,19 @@ function renderFuentes() {
   $("sources").querySelectorAll("[data-map]").forEach(el => el.addEventListener("click", () => abrirMapeo(Number(el.dataset.map))));
   $("sources").querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => quitarArchivo(Number(el.dataset.remove))));
   renderArchivosCargados(fuentes);
-  $("run").disabled = consultandoCorte || restaurandoReportes || fuentesOcupadas.size > 0;
-  $("ver-ambos").disabled = $("run").disabled;
+  const pendiente = consultandoCorte || restaurandoReportes || fuentesOcupadas.size > 0 || !listo;
+  $("run").disabled = pendiente || !editor;
+  $("ver-ambos").disabled = pendiente;
   for (const control of document.querySelectorAll('#cut-date, #decimal, input[name="cut-type"]')) {
-    control.disabled = consultandoCorte;
+    control.disabled = consultandoCorte || (nubeAlmacen.activa && fuentesOcupadas.size > 0);
   }
   $("demo").disabled = $("run").disabled;
+  if (nubeAlmacen.activa) $("maestro-archivo").disabled = !editor || !listo || guardandoMaestro;
   $("demo").innerHTML = drawIcon("flask") + (ejemplo ? " Volver a mis archivos" : " Probar con datos de ejemplo");
 }
 
-function abrirBaseReportes() {
+function abrirBaseReportes(legado = false) {
+  if (nubeAlmacen.activa && !legado) throw new Error("La jornada está conectada a Supabase.");
   if (baseReportes) return baseReportes;
   const nombre = "almacen.reportes:" + new URL(".", location.href).pathname;
   baseReportes = new Promise((resolve, reject) => {
@@ -168,6 +175,7 @@ function abrirBaseReportes() {
 }
 
 async function operarReporte(index, modo, operacion, { marcarCambios = true } = {}) {
+  if (nubeAlmacen.activa && modo === "readonly") return operacion(null, nubeAlmacen.leer(index));
   const db = await abrirBaseReportes();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("archivos", modo);
@@ -206,7 +214,7 @@ function cargarResponsables() {
 
 async function restaurarEncargados() {
   const pares = await operarReporte(claveEncargados, "readonly", (almacen, guardados) => {
-    if (guardados) return guardados;
+    if (guardados || nubeAlmacen.activa) return guardados ?? [];
     const lectura = almacen.getAll(IDBKeyRange.bound("cortes:", "cortes:\uffff"));
     return new Promise(resolve => {
       lectura.onsuccess = () => resolve(lectura.result.flatMap(historial => ["mediodia", "cierre", "ambos"]
@@ -242,7 +250,8 @@ async function cargarMaestro(archivo) {
     const faltantes = hojasMaestro.filter((_, i) => !hojas[i]);
     if (faltantes.length) throw new Error("Faltan estas hojas: " + faltantes.join(", ") + ".");
     const guardado = { archivo, hojas, cargadoEn: new Date().toISOString() };
-    await operarReporte(claveMaestro, "readwrite", almacen => almacen.put(guardado, claveMaestro));
+    if (nubeAlmacen.activa) await nubeAlmacen.guardarMaestro(guardado);
+    else await operarReporte(claveMaestro, "readwrite", almacen => almacen.put(guardado, claveMaestro));
     mostrarMaestro(guardado);
     aviso.textContent = "Maestro de clientes cargado y guardado.";
     aviso.classList.remove("error");
@@ -269,7 +278,8 @@ async function quitarArchivo(index) {
   const fuente = fuentes[index];
   renderFuentes();
   try {
-    await operarReporte(index, "readwrite", (almacen, guardado) => {
+    if (nubeAlmacen.activa) await nubeAlmacen.guardarCarga(index, null);
+    else await operarReporte(index, "readwrite", (almacen, guardado) => {
       verificarArchivoGuardado(guardado, fuente);
       almacen.delete(index);
     });
@@ -396,13 +406,16 @@ async function cargarArchivo(index, archivo) {
     const cargadoEn = new Date().toISOString();
     const fuente = await abrirArchivo(index, archivo, id, undefined, cargadoEn);
     try {
-      await operarReporte(index, "readwrite", almacen => almacen.put({ archivo, id, cargadoEn }, index));
-    } catch {
+      const registro = { archivo, id, cargadoEn };
+      if (nubeAlmacen.activa) await nubeAlmacen.guardarCarga(index, registro);
+      else await operarReporte(index, "readwrite", almacen => almacen.put(registro, index));
+    } catch (error) {
+      if (nubeAlmacen.activa) throw error;
       throw new Error("El navegador no permitió guardarlo. El archivo anterior sigue disponible si ya había uno cargado.");
     }
     fuentes[index] = fuente;
     invalidar();
-    mensaje(archivo.name + " cargado y guardado en este navegador. Revisa el mapeo en Configurar.");
+    mensaje(archivo.name + (nubeAlmacen.activa ? " guardado en Supabase." : " cargado y guardado en este navegador.") + " Revisa el mapeo en Configurar.");
   } catch (error) {
     mensaje("No se pudo cargar " + archivo.name + ". " + error.message, true);
   } finally {
@@ -498,7 +511,8 @@ function abrirMapeo(index) {
         fuentesOcupadas.add(index);
         renderFuentes();
         try {
-          await operarReporte(index, "readwrite", (almacen, guardado) => {
+          if (nubeAlmacen.activa) await nubeAlmacen.guardarCarga(index, {id: fuente.id, configuracion});
+          else await operarReporte(index, "readwrite", (almacen, guardado) => {
             verificarArchivoGuardado(guardado, fuente);
             almacen.put({ ...guardado, configuracion }, index);
           });
@@ -584,6 +598,18 @@ async function consultarCorte(accion) {
   }
 }
 
+function ampliarReferenciaMediodia(referencia, datos) {
+  const incluir = (guardados, activos) => {
+    const conteo = new Map(guardados);
+    for (const [clave, cantidad] of contarRepeticiones(activos)) conteo.set(clave, Math.max(conteo.get(clave) ?? 0, cantidad));
+    return [...conteo];
+  };
+  return {
+    ventas: incluir(referencia.ventas, datos.validas.map(claveVenta)),
+    combos: incluir(referencia.combos, datos.combos.map(item => item.claveCorte))
+  };
+}
+
 function calcularCorteDeArchivos(archivos, fecha, tipo, decimal, mediodia, ajustes) {
   const resultado = procesarCorte({ fuentes: archivos.slice(0, 2), catalogo: archivos[2], fecha,
     decimal, mediodia, exclusiones: archivos[3]?.libro ? archivos[3] : null });
@@ -594,16 +620,7 @@ function calcularCorteDeArchivos(archivos, fecha, tipo, decimal, mediodia, ajust
   const datos = aplicarAjustesManuales({ ...resultado, tipo, encargados: null,
     columnasCombo: archivos[2].headers.flatMap((titulo, i) => titulo ? [["col" + i, titulo]] : []),
     usaEquivalencias: archivos.slice(0, 2).some(fuente => fuente.equivalencias) }, ajustes);
-  if (referencia) {
-    const incluirReintegrados = (guardados, activos) => {
-      const conteo = new Map(guardados);
-      for (const [clave, cantidad] of contarRepeticiones(activos)) conteo.set(clave, Math.max(conteo.get(clave) ?? 0, cantidad));
-      return [...conteo];
-    };
-    referencia.ventas = incluirReintegrados(referencia.ventas, datos.validas.map(claveVenta));
-    referencia.combos = incluirReintegrados(referencia.combos, datos.combos.map(item => item.claveCorte));
-  }
-  return { datos, referencia };
+  return { datos, referencia: referencia ? ampliarReferenciaMediodia(referencia, datos) : null };
 }
 
 function ejecutar() {
@@ -625,7 +642,7 @@ function ejecutar() {
     const mediodia = tipo === "cierre" && !ejemplo
       ? referenciaDelMediodia(fecha, guardados) : null;
     if (tipo === "cierre" && !mediodia) {
-      return mensaje("Para procesar el cierre, primero procesa el mediodía de esta fecha o recupéralo desde Administración con Traer copia de GitHub.", true);
+      return mensaje("Para procesar el cierre, primero procesa o recupera el mediodía de esta fecha.", true);
     }
     const ajustes = ajustesManualesDelCorte(guardados, tipo);
     const decimal = $("decimal").value;
@@ -643,7 +660,8 @@ function ejecutar() {
         registro.mediodiaId = idDelMediodia(guardados);
       }
       const clave = "cortes:" + fecha;
-      await operarReporte(clave, "readwrite", (almacen, actual) => {
+      if (nubeAlmacen.activa) await nubeAlmacen.guardarCorte(fecha, tipo, registro, registro.mediodiaId);
+      else await operarReporte(clave, "readwrite", (almacen, actual) => {
         if (tipo === "cierre" && idDelMediodia(actual) !== registro.mediodiaId) {
           throw new Error("El mediodía cambió en otra pestaña. Vuelve a procesar el cierre.");
         }
@@ -847,5 +865,5 @@ $("cut-midday").checked = false;
 $("cut-close").checked = false;
 const hoy = new Date();
 $("cut-date").value = [hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-const cargaInicialReportes = restaurarReportes();
+const cargaInicialReportes = nubeAlmacen.activa ? Promise.resolve() : restaurarReportes();
 renderFacturacion();

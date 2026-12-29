@@ -57,7 +57,9 @@ async function renderArchivosCargados(fuentes) {
     else {
       const fecha = fechaISO($("cut-date").value);
       el.innerHTML = '<p class="table-note">Buscando archivos del corte…</p>';
-      cargados = fecha ? (await Promise.all(tiposFuente.map(async ({ nombre }, i) => {
+      if (nubeAlmacen.activa) cargados = fecha ? nubeAlmacen.archivosDeCorte(tipo).map(meta =>
+        ({nombre: tiposFuente[meta.origen].nombre, archivo:meta.nombre, cargadoEn:meta.cargado_en, meta})) : [];
+      else cargados = fecha ? (await Promise.all(tiposFuente.map(async ({ nombre }, i) => {
         const guardado = await operarReporte(claveArchivoCorte(fecha, tipo, i), "readonly", (_, dato) => dato);
         return guardado && { nombre, archivoLocal: guardado.archivo, archivo: guardado.archivo.name, cargadoEn: guardado.cargadoEn };
       }))).filter(Boolean) : [];
@@ -74,9 +76,16 @@ async function renderArchivosCargados(fuentes) {
         aria-label="Descargar original de ${escapeHTML(fuente.nombre)}">Descargar original</button>
     </li>`).join("")}</ul>` : `<p class="table-note">${tipo === "actuales" ? "Todavía no hay archivos en la carga actual."
     : "No hay originales guardados para este corte en la fecha seleccionada."}</p>`;
-  el.querySelectorAll("[data-descargar-original]").forEach(boton => boton.addEventListener("click", () => {
+  el.querySelectorAll("[data-descargar-original]").forEach(boton => boton.addEventListener("click", async () => {
     const fuente = cargados[Number(boton.dataset.descargarOriginal)];
-    descargarBlob(fuente.archivoLocal, fuente.archivo);
+    boton.disabled = true;
+    try {
+      descargarBlob(fuente.archivoLocal ?? await nubeAlmacen.descargar(fuente.meta), fuente.archivo);
+    } catch (error) {
+      await avisarModal("No se pudo descargar el original", error.message);
+    } finally {
+      boton.disabled = false;
+    }
   }));
 }
 
@@ -450,6 +459,12 @@ async function guardarRevision(siguiente, ajuste = null, asignaciones = null) {
   const anterior = corte;
   guardandoRevision = true;
   try {
+    if (!ejemplo && nubeAlmacen.activa) {
+      if (anterior?.idLocal || anterior?.tipo === "ambos" || asignaciones?.length) {
+        await nubeAlmacen.guardarRevision(anterior, asignaciones, ajuste);
+        return true;
+      }
+    }
     if (!ejemplo && (anterior?.idLocal || anterior?.tipo === "ambos")) {
       const clave = "cortes:" + anterior.fecha;
       await operarReporte(clave, "readwrite", (almacen, historial) => {
@@ -483,7 +498,7 @@ async function guardarRevision(siguiente, ajuste = null, asignaciones = null) {
         almacen.put({ ...historial, ajustesManuales, ...(ajuste ? { ambos: undefined } : {}),
           ...(ajuste && anterior.tipo === "mediodia" ? { referenciaCompartida: undefined } : {}), [anterior.tipo]: actualizado }, clave);
       });
-    } else if (!ejemplo && asignaciones?.length) {
+    } else if (!ejemplo && asignaciones?.length && !nubeAlmacen.activa) {
       await operarReporte(claveEncargados, "readwrite", almacen => guardarNombresPorLinea(almacen, asignaciones));
     }
     if (asignaciones?.length && !ejemplo) await restaurarEncargados();

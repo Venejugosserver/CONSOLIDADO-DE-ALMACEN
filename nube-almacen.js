@@ -1,0 +1,592 @@
+"use strict";
+
+const nubeAlmacen = (() => {
+  const activa = new URLSearchParams(location.search).get("nube") === "1";
+  const bucket = "almacen-reportes";
+  const turnos = ["mediodia", "cierre"];
+  const camposArchivo = "id,nombre,tipo_mime,bytes,cargado_en";
+  const cache = new Map();
+  const cargas = new Map();
+  let cliente, canal, rol, usuario, fechaCargada, turnoCargado, filasCorte = [], acciones = [];
+  let temporizador, sondeo, actualizando, pendiente, importando, firmaVista, maestroId;
+  let estadoSesion = 0;
+  let esperandoAcceso = false;
+  let ultimaRevision;
+
+  function resultado({data, error}) {
+    if (error) throw Object.assign(new Error(error.message), { codigo: error.code });
+    return data;
+  }
+
+  async function paginar(consulta) {
+    const filas = [];
+    for (let inicio = 0; ; inicio += 500) {
+      const pagina = resultado(await consulta().range(inicio, inicio + 499));
+      filas.push(...pagina);
+      if (pagina.length < 500) return filas;
+    }
+  }
+
+  function actualizarEstado(texto, error = false) {
+    const el = $("estado-nube");
+    el.textContent = texto;
+    el.classList.toggle("error", error);
+  }
+
+  function avisoDeInteres(clave) {
+    return clave === "maestro" || clave === "encargados" || clave === "jornada:" + alcance().fecha;
+  }
+
+  async function leerAvisos(fecha) {
+    const filas = resultado(await cliente.from("almacen_avisos").select("clave,revision")
+      .in("clave", ["maestro", "encargados", "jornada:" + fecha]).order("clave"));
+    return JSON.stringify([fecha, filas]);
+  }
+
+  async function comprobarAvisos() {
+    if (rol && !actualizando && await leerAvisos(alcance().fecha) !== ultimaRevision) programar();
+  }
+
+  function alcance() {
+    return { fecha: fechaISO($("cut-date").value), turno: tipoSeleccionado() };
+  }
+
+  function ocupado() {
+    return importando || consultandoCorte || guardandoRevision || guardandoMaestro ||
+      fuentesOcupadas.size > 0 || ejemplo || $("mapping").open || $("aviso-modal").open ||
+      document.activeElement?.matches("[data-assign]");
+  }
+
+  async function descargar(meta) {
+    const blob = resultado(await cliente.storage.from(bucket).download(meta.id));
+    if (blob.size !== Number(meta.bytes)) throw new Error("El tamaño del archivo recibido no coincide con el original.");
+    return new File([blob], meta.nombre, {type: meta.tipo_mime});
+  }
+
+  function esConflicto(error) {
+    return error?.codigo === "23505" || error?.codigo === "Duplicate" || error?.codigo === "ResourceAlreadyExists" ||
+      /already exists|duplicate/i.test(error?.message ?? "");
+  }
+
+  async function guardarOriginal(archivo, cargadoEn, id) {
+    const meta = { id, nombre: archivo.name, bytes: archivo.size,
+      tipo_mime: archivo.type || "application/octet-stream", cargado_en: cargadoEn ?? new Date().toISOString() };
+    const existente = resultado(await cliente.from("almacen_archivos").select(camposArchivo).eq("id", id).maybeSingle());
+    if (existente) {
+      if (existente.nombre !== meta.nombre || Number(existente.bytes) !== meta.bytes) throw new Error("El original cambió. Vuelve a cargarlo.");
+      return existente;
+    }
+    const subida = await cliente.storage.from(bucket).upload(id, archivo, {upsert:false, contentType:meta.tipo_mime});
+    if (subida.error && !esConflicto({message:subida.error.message, codigo:subida.error.error})) resultado(subida);
+    resultado(await cliente.from("almacen_archivos").upsert(meta, {onConflict:"id", ignoreDuplicates:true}));
+    return meta;
+  }
+
+  function exigirEdicion() {
+    if (rol !== "edicion") throw new Error("Esta cuenta solo puede consultar los datos.");
+  }
+
+  async function guardarCarga(origen, registro) {
+    exigirEdicion();
+    const {fecha, turno} = alcance();
+    if (!fecha || !turno) throw new Error("Selecciona una fecha y Mediodía o Cierre del día antes de cargar archivos.");
+    if (fecha !== fechaCargada || turno !== turnoCargado) throw new Error("Espera a que se carguen los datos de este turno.");
+    const anterior = cargas.get(origen);
+    if (registro?.archivo) await guardarOriginal(registro.archivo, registro.cargadoEn, registro.id);
+    const cambios = {archivo_id: registro?.id ?? null, configuracion: registro?.configuracion ?? {}, revision:crypto.randomUUID()};
+    const tabla = cliente.from("almacen_cargas");
+    const peticion = anterior
+      ? tabla.update(cambios).eq("fecha", fecha).eq("turno", turno).eq("origen", origen).eq("revision", anterior.revision)
+      : tabla.insert({fecha, turno, origen, ...cambios});
+    let guardado;
+    try {
+      guardado = resultado(await peticion.select("*, archivo:almacen_archivos(" + camposArchivo + ")").maybeSingle());
+    } catch (error) {
+      if (!esConflicto(error)) throw error;
+    }
+    if (!guardado) {
+      programar();
+      throw new Error("Otro dispositivo cambió este archivo. Revisa la nueva versión y vuelve a intentarlo.");
+    }
+    cargas.set(origen, guardado);
+  }
+
+  async function guardarMaestro(registro) {
+    exigirEdicion();
+    const meta = await guardarOriginal(registro.archivo, registro.cargadoEn, crypto.randomUUID());
+    resultado(await cliente.from("almacen_maestro").upsert({id:true, archivo_id:meta.id, hojas:registro.hojas}));
+    cache.set("maestro-clientes", registro);
+    maestroId = meta.id;
+  }
+
+  function historialDesdeFilas(filas, eventos, referencia) {
+    const historial = {ajustesManuales:{}};
+    if (referencia) historial.referenciaCompartida = {id:referencia.mediodia_id, datos:referencia.datos};
+    for (const tipo of [...turnos, "ambos"]) {
+      const fila = filas.find(item => item.turno === tipo);
+      const importadas = tipo === "ambos"
+        ? (filas.find(item => item.turno === "cierre") ?? filas[0])?.ajustes_importados.ambos
+        : fila?.ajustes_importados[tipo];
+      const delTurno = eventos.filter(accion => accion.turno === tipo);
+      historial.ajustesManuales[tipo] = [...(importadas ?? []), ...delTurno.map(item => item.datos)];
+      if (!fila) continue;
+      const nuevas = delTurno.filter(accion => accion.orden > fila.ajustes_hasta);
+      const datos = aplicarAjustesManuales(fila.datos, nuevas.map(item => item.datos));
+      const id = tipo === "mediodia" && nuevas.length ? nuevas.at(-1).id : fila.id;
+      historial[tipo] = { id, datos:{...datos, idLocal:id}, decimal:fila.decimal, mediodiaId:fila.mediodia_id,
+        ...(tipo === "mediodia" ? {referencia:ampliarReferenciaMediodia(fila.referencia, datos)} : {}) };
+    }
+    if (historial.mediodia) delete historial.referenciaCompartida;
+    return historial;
+  }
+
+  async function leerJornada(fecha) {
+    const [cortes, ajustes, referencia] = await Promise.all([
+      cliente.from("almacen_cortes").select("*").eq("fecha", fecha).then(resultado),
+      paginar(() => cliente.from("almacen_ajustes").select("*").eq("fecha", fecha).order("orden")),
+      cliente.from("almacen_referencias").select("*").eq("fecha", fecha).maybeSingle().then(resultado)
+    ]);
+    return {cortes, ajustes, historial:historialDesdeFilas(cortes, ajustes, referencia)};
+  }
+
+  async function historial(fecha) {
+    if (!rol || !fecha) return {};
+    if (fecha === fechaCargada) return cache.get("cortes:" + fecha) ?? {};
+    return (await leerJornada(fecha)).historial;
+  }
+
+  const firmaArchivo = carga => JSON.stringify([carga?.archivo_id, carga?.configuracion]);
+
+  async function actualizar({forzar = false, presentar} = {}) {
+    if (!rol || (!forzar && ocupado())) {
+      pendiente = true;
+      if (rol) programar(600);
+      return;
+    }
+    if (actualizando) {
+      pendiente = true;
+      await actualizando;
+      if (!forzar) return;
+    }
+    pendiente = false;
+    const {fecha, turno} = alcance();
+    if (!fecha) return;
+    const sesion = estadoSesion;
+    actualizando = (async () => {
+      const revision = await leerAvisos(fecha);
+      const [jornada, borrador, nombres, maestro] = await Promise.all([
+        leerJornada(fecha),
+        turno ? cliente.from("almacen_cargas").select("*, archivo:almacen_archivos(" + camposArchivo + ")")
+          .eq("fecha", fecha).eq("turno", turno).then(resultado) : [],
+        cliente.from("almacen_encargados").select("linea,nombre").then(resultado),
+        cliente.from("almacen_maestro").select("*, archivo:almacen_archivos(" + camposArchivo + ")")
+          .maybeSingle().then(resultado)
+      ]);
+      if (sesion !== estadoSesion || (!forzar && ocupado())) {
+        pendiente = true;
+        return;
+      }
+      if (fecha !== alcance().fecha || turno !== alcance().turno) {
+        pendiente = true;
+        return;
+      }
+      const mismoTurno = fecha === fechaCargada && turno === turnoCargado;
+      const siguientes = new Map(borrador.map(item => [item.origen, item]));
+      const originales = await Promise.all(tiposFuente.map(async (_, i) => {
+        const item = siguientes.get(i);
+        if (!item?.archivo) return null;
+        if (mismoTurno && firmaArchivo(item) === firmaArchivo(cargas.get(i)) && fuentes[i].id === item.archivo_id) return fuentes[i];
+        return abrirArchivo(i, await descargar(item.archivo), item.archivo_id, item.configuracion.hoja ? item.configuracion : undefined,
+          item.archivo.cargado_en);
+      }));
+      const nuevoMaestro = maestro?.archivo_id ?? null;
+      const cambioMaestro = maestroId !== nuevoMaestro;
+      const maestroLocal = cambioMaestro && maestro
+        ? {archivo:await descargar(maestro.archivo), hojas:maestro.hojas, cargadoEn:maestro.archivo.cargado_en}
+        : cache.get("maestro-clientes");
+      if (sesion !== estadoSesion || fecha !== alcance().fecha || turno !== alcance().turno || (!forzar && ocupado())) {
+        pendiente = true;
+        return;
+      }
+      fechaCargada = fecha;
+      turnoCargado = turno;
+      ultimaRevision = revision;
+      filasCorte = jornada.cortes;
+      acciones = jornada.ajustes;
+      cargas.clear();
+      for (const [indice, item] of siguientes) cargas.set(indice, item);
+      originales.forEach((item, i) => { fuentes[i] = item ?? tiposFuente[i]; });
+      cache.clear();
+      cache.set("encargados-por-linea", nombres.map(item => [item.linea, item.nombre]));
+      cache.set("cortes:" + fecha, jornada.historial);
+      if (maestroLocal) cache.set("maestro-clientes", maestroLocal);
+      maestroId = nuevoMaestro;
+      if (cambioMaestro) mostrarMaestro(maestroLocal);
+      await restaurarEncargados();
+      const tipoVista = presentar ?? (corte?.fecha === fecha && corte.tipo === "ambos" ? "ambos" : turno);
+      const nuevoCorte = tipoVista === "ambos" ? consolidarCortes(fecha, jornada.historial) : jornada.historial[tipoVista]?.datos;
+      const firma = JSON.stringify([fecha, tipoVista, nuevoCorte?.idLocal, nuevoCorte?.revision,
+        nuevoCorte?.encargados, ...acciones.map(item => item.id)]);
+      if (nuevoCorte && (firma !== firmaVista || !corte)) {
+        presentarCorte(nuevoCorte);
+      } else if (!nuevoCorte && corte && (!mismoTurno || tipoVista === "ambos")) {
+        invalidar();
+      }
+      firmaVista = firma;
+      renderFuentes();
+      await mostrarReferencia(fecha);
+      actualizarEstado("Datos sincronizados con Supabase.");
+    })();
+    try {
+      await actualizando;
+    } finally {
+      actualizando = null;
+      if (rol) renderFuentes();
+      if (pendiente) programar(350);
+    }
+  }
+
+  function programar(espera = 160) {
+    clearTimeout(temporizador);
+    if (!rol) return;
+    temporizador = setTimeout(() => actualizar().catch(error =>
+      actualizarEstado("No se pudo sincronizar. " + error.message, true)), espera);
+  }
+
+  function seleccionarOtraCarga() {
+    fechaCargada = null;
+    turnoCargado = null;
+    fuentes.splice(0, fuentes.length, ...tiposFuente);
+    renderFuentes();
+    programar();
+  }
+
+  async function guardarCorte(fecha, turno, registro, mediodiaId) {
+    exigirEdicion();
+    const actual = filasCorte.find(item => item.turno === turno);
+    const archivos = [...cargas.values()].filter(item => item.archivo).map(item =>
+      ({...item.archivo, origen:item.origen, configuracion:item.configuracion}));
+    const fuenteActual = await cliente.from("almacen_cargas").select("origen,revision").eq("fecha", fecha).eq("turno", turno).then(resultado);
+    if (fuenteActual.length !== cargas.size || fuenteActual.some(item => cargas.get(item.origen)?.revision !== item.revision)) {
+      programar();
+      throw new Error("Los archivos del turno cambiaron. Revisa la carga antes de volver a procesar.");
+    }
+    if (turno === "cierre") {
+      const jornada = await leerJornada(fecha);
+      if (idDelMediodia(jornada.historial) !== mediodiaId) {
+        programar();
+        throw new Error("El mediodía cambió. Revisa la referencia antes de procesar el cierre.");
+      }
+    }
+    const fila = {fecha, turno, id:registro.id, decimal:registro.decimal, archivos,
+      datos:registro.datos, referencia:registro.referencia ?? null, mediodia_id:mediodiaId ?? null,
+      ajustes_hasta:acciones.filter(item => item.turno === turno).at(-1)?.orden ?? 0, procesado_en:new Date().toISOString()};
+    const tabla = cliente.from("almacen_cortes");
+    const peticion = actual ? tabla.update(fila).eq("fecha", fecha).eq("turno", turno).eq("id", actual.id) : tabla.insert(fila);
+    const guardado = resultado(await peticion.select("id").maybeSingle());
+    if (!guardado) {
+      programar();
+      throw new Error("El corte cambió en otro dispositivo. Vuelve a revisar los datos.");
+    }
+    const posicion = filasCorte.findIndex(item => item.turno === turno);
+    const nueva = {...fila, ajustes_importados:actual?.ajustes_importados ?? {}};
+    if (posicion < 0) filasCorte.push(nueva);
+    else filasCorte[posicion] = nueva;
+    const previa = cache.get("cortes:" + fecha);
+    const referencia = previa?.referenciaCompartida;
+    cache.set("cortes:" + fecha, historialDesdeFilas(filasCorte, acciones,
+      referencia && {mediodia_id:referencia.id, datos:referencia.datos}));
+    programar();
+  }
+
+  async function guardarRevision(anterior, asignaciones, ajuste) {
+    exigirEdicion();
+    if (ajuste) {
+      const id = crypto.randomUUID();
+      resultado(await cliente.from("almacen_ajustes").insert({id, fecha:anterior.fecha, turno:anterior.tipo, datos:ajuste}));
+    }
+    if (asignaciones) {
+      const ids = filasCorte.filter(item => anterior?.fecha === item.fecha &&
+        (anterior.tipo === "ambos" || anterior.tipo === item.turno)).map(item => item.id);
+      resultado(await cliente.rpc("almacen_guardar_encargados", {asignaciones, cortes:ids}));
+    }
+    await actualizar({forzar:true,presentar:anterior?.tipo});
+  }
+
+  function archivosDeCorte(tipo) {
+    return filasCorte.find(item => item.fecha === alcance().fecha && item.turno === tipo)?.archivos ?? [];
+  }
+
+  async function iniciarSesion(sesion) {
+    if (!sesion?.user) return cerrarVista();
+    if (usuario === sesion.user.id && rol || esperandoAcceso) return;
+    esperandoAcceso = true;
+    try {
+      const acceso = resultado(await cliente.rpc("almacen_mi_rol"));
+      if (!acceso) {
+        await cliente.auth.signOut({scope:"local"});
+        cerrarVista("Esta cuenta aún no tiene acceso a Almacén. Verifica que el correo esté confirmado.");
+        return;
+      }
+      rol = acceso;
+      usuario = sesion.user.id;
+      estadoSesion++;
+      $("cuenta-nube").textContent = sesion.user.email;
+      $("importar-nube").hidden = rol !== "edicion";
+      $("modo-consulta").hidden = rol !== "consulta";
+      const anterior = localStorage.getItem("almacen.nube.fecha");
+      if (anterior) {
+        const [fecha, tipo] = anterior.split("/");
+        if (fechaISO(fecha) === fecha) $("cut-date").value = fecha;
+        if (turnos.includes(tipo)) $(tipo === "mediodia" ? "cut-midday" : "cut-close").checked = true;
+      } else {
+        const reciente = resultado(await cliente.from("almacen_cortes").select("fecha,turno")
+          .order("fecha", {ascending:false}).order("procesado_en", {ascending:false}).limit(1).maybeSingle());
+        if (reciente) {
+          $("cut-date").value = reciente.fecha;
+          $(reciente.turno === "mediodia" ? "cut-midday" : "cut-close").checked = true;
+        }
+      }
+      canal = cliente.channel("almacen-jornadas").on("postgres_changes",
+        {event:"*", schema:"public", table:"almacen_avisos"}, evento => {
+          if (avisoDeInteres(evento.new?.clave)) programar();
+        }).subscribe(estado => {
+          if (estado === "SUBSCRIBED") programar();
+        });
+      sondeo = setInterval(() => comprobarAvisos().catch(error =>
+        actualizarEstado("No se pudo comprobar la conexión. " + error.message, true)), 15000);
+      try {
+        await actualizar({forzar:true});
+      } catch (error) {
+        actualizarEstado("No se pudo recuperar la jornada. " + error.message, true);
+      }
+      $("inicio-nube").hidden = true;
+      $("almacen-aplicacion").hidden = false;
+      document.documentElement.dataset.accesoNube = "conectado";
+      document.dispatchEvent(new Event("almacen:fecha-restaurada"));
+    } finally {
+      esperandoAcceso = false;
+    }
+  }
+
+  function cerrarVista(texto = "") {
+    estadoSesion++;
+    usuario = null;
+    rol = null;
+    clearTimeout(temporizador);
+    clearInterval(sondeo);
+    if (canal) cliente.removeChannel(canal);
+    canal = null;
+    cargas.clear();
+    cache.clear();
+    filasCorte = [];
+    acciones = [];
+    maestroId = null;
+    ultimaRevision = null;
+    fechaCargada = turnoCargado = null;
+    corte = null;
+    pickingPublicado = null;
+    encargadosPorLinea.clear();
+    responsables.clear();
+    fuentes.splice(0, fuentes.length, ...tiposFuente);
+    $("print-area").replaceChildren();
+    document.documentElement.dataset.accesoNube = "pendiente";
+    $("almacen-aplicacion").hidden = true;
+    $("inicio-nube").hidden = false;
+    $("estado-acceso-nube").textContent = texto;
+  }
+
+  async function cargarCliente() {
+    if (!globalThis.supabase) {
+      await new Promise((resolve, reject) => {
+        const sdk = document.createElement("script");
+        sdk.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.2/dist/umd/supabase.js";
+        sdk.integrity = "sha384-gR+nPwX1PwdgknfqcTGf0tHzK6EMViTnsFoV4WNsEHSjlrbmXQRotyhvmrj/BYHn";
+        sdk.crossOrigin = "anonymous";
+        sdk.onload = resolve;
+        sdk.onerror = () => reject(new Error("No se pudo cargar la conexión con Supabase. Recarga la página."));
+        document.head.append(sdk);
+      });
+    }
+    cliente = globalThis.supabase.createClient(configuracionNube.url, configuracionNube.clavePublica,
+      {auth:{storageKey:"venejugos-almacen-supabase"}});
+  }
+
+  async function iniciar() {
+    cerrarVista("Conectando con Supabase…");
+    $("github-sincronizacion").hidden = true;
+    $("panel-nube").hidden = false;
+    $("nota-sincronizacion").textContent = "Sincronización con Supabase";
+    try {
+      await cargarCliente();
+      await iniciarSesion(resultado(await cliente.auth.getSession()).session);
+      cliente.auth.onAuthStateChange((evento, sesion) => {
+        if (evento === "SIGNED_OUT") cerrarVista();
+        if (evento === "SIGNED_IN") setTimeout(() => iniciarSesion(sesion).catch(error => cerrarVista(error.message)));
+      });
+      $("acceso-nube").addEventListener("submit", async event => {
+        event.preventDefault();
+        const boton = event.submitter;
+        boton.disabled = true;
+        $("estado-acceso-nube").textContent = "Comprobando el acceso…";
+        try {
+          const comprobacion = await cliente.auth.signInWithPassword({
+            email:$("correo-nube").value.trim(), password:$("clave-nube").value
+          });
+          if (comprobacion.error) throw new Error("Revisa el correo y la contraseña, o confirma tu cuenta en Supabase.");
+          $("clave-nube").value = "";
+          await iniciarSesion(comprobacion.data.session);
+        } catch (error) {
+          cerrarVista(error.message);
+        } finally {
+          boton.disabled = false;
+        }
+      });
+      $("salir-nube").addEventListener("click", async () => {
+        await cliente.auth.signOut({scope:"local"});
+        cerrarVista();
+      });
+      $("importar-nube").addEventListener("click", () => importar().catch(error => actualizarEstado(error.message, true)));
+      window.addEventListener("focus", () => programar());
+      window.addEventListener("online", () => programar());
+      $("cut-date").addEventListener("change", guardarPreferencia);
+      for (const input of document.querySelectorAll('input[name="cut-type"]')) input.addEventListener("change", guardarPreferencia);
+    } catch (error) {
+      cerrarVista(error.message);
+    }
+  }
+
+  function guardarPreferencia() {
+    const {fecha, turno} = alcance();
+    localStorage.setItem("almacen.nube.fecha", fecha + "/" + (turno ?? ""));
+  }
+
+  async function idOriginal(archivo, cargadoEn) {
+    const datos = await crypto.subtle.digest("SHA-256", await new Blob([
+      JSON.stringify(["almacen", archivo.name, archivo.size, cargadoEn ?? null]) + "\n", archivo
+    ]).arrayBuffer());
+    const h = [...new Uint8Array(datos).slice(0, 16)].map(n => n.toString(16).padStart(2, "0")).join("");
+    return [h.slice(0,8), h.slice(8,12), "4" + h.slice(13,16), "8" + h.slice(17,20), h.slice(20)].join("-");
+  }
+
+  async function leerNavegadorOriginal() {
+    const db = await abrirBaseReportes(true);
+    return new Promise((resolve, reject) => {
+      const datos = new Map();
+      const tx = db.transaction("archivos", "readonly");
+      tx.oncomplete = () => resolve(datos);
+      tx.onabort = () => reject(tx.error);
+      const cursor = tx.objectStore("archivos").openCursor();
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (!item) return;
+        const clave = item.key;
+        if (Number.isInteger(clave) || /^(cortes:|archivo-corte:|sync:preferencias$|maestro-clientes$|encargados-por-linea$)/.test(clave)) {
+          datos.set(clave, item.value);
+        }
+        item.continue();
+      };
+    });
+  }
+
+  async function importar() {
+    exigirEdicion();
+    if (importando) return;
+    importando = true;
+    $("importar-nube").disabled = true;
+    try {
+      const local = await leerNavegadorOriginal();
+      const jornadas = new Map([...local].filter(([clave]) => /^cortes:\d{4}-\d{2}-\d{2}$/.test(clave)));
+      for (const clave of Object.keys(localStorage)) {
+        const fecha = /^almacen\.mediodia\.v1:(\d{4}-\d{2}-\d{2})$/.exec(clave)?.[1];
+        if (fecha && leerMediodiaAnterior(fecha) && !jornadas.has("cortes:" + fecha)) jornadas.set("cortes:" + fecha, {});
+      }
+      const maestro = local.get("maestro-clientes");
+      const encargados = local.get("encargados-por-linea") ?? [];
+      const actuales = tiposFuente.map((_, i) => local.get(i));
+      if (!jornadas.size && !maestro && !encargados.length && !actuales.some(Boolean)) {
+        throw new Error("Este navegador no tiene datos anteriores de Almacén. Abre este enlace en el equipo que conserva el histórico.");
+      }
+      if (!await avisarModal("Importar el histórico de este navegador",
+        "Se copiarán los cortes, sus originales, el maestro de clientes y los encargados disponibles. Si ya hay datos para un corte en Supabase, se conserva la versión de Supabase.",
+        {confirmar:true})) return;
+      const archivos = new Map();
+      async function original(registro) {
+        if (!registro?.archivo) return null;
+        const id = await idOriginal(registro.archivo, registro.cargadoEn);
+        if (!archivos.has(id)) archivos.set(id, await guardarOriginal(registro.archivo, registro.cargadoEn, id));
+        return archivos.get(id);
+      }
+      const importarFila = (tabla, datos, conflicto) => cliente.from(tabla)
+        .upsert(datos, {onConflict:conflicto, ignoreDuplicates:true}).select().then(resultado);
+      actualizarEstado("Importando los datos de este navegador…");
+      if (maestro?.archivo) {
+        const meta = await original(maestro);
+        await importarFila("almacen_maestro", {id:true, archivo_id:meta.id, hojas:maestro.hojas}, "id");
+      }
+      if (encargados.length) await importarFila("almacen_encargados",
+        encargados.filter(([, nombre]) => nombre?.trim()).map(([linea, nombre]) => ({linea, nombre})), "linea");
+      let cantidad = 0;
+      let omitidos = 0;
+      let originales = 0;
+      let sinOriginales = 0;
+      for (const [clave, contenido] of [...jornadas].sort(([a], [b]) => a.localeCompare(b))) {
+        const fecha = clave.slice(7);
+        actualizarEstado("Importando la jornada del " + fecha + "…");
+        const referencia = referenciaDelMediodia(fecha, contenido, true);
+        const mediodiaId = idDelMediodia(contenido) ?? (referencia ? crypto.randomUUID() : null);
+        if (referencia && mediodiaId && !contenido.mediodia) {
+          await importarFila("almacen_referencias", {fecha, mediodia_id:mediodiaId, datos:referencia}, "fecha");
+        }
+        for (const turno of turnos) {
+          const corteLocal = contenido[turno];
+          if (!corteLocal?.datos || (turno === "mediodia" && !referencia) ||
+              (turno === "cierre" && !(corteLocal.mediodiaId ?? mediodiaId))) continue;
+          const existe = resultado(await cliente.from("almacen_cortes").select("id").eq("fecha", fecha).eq("turno", turno).maybeSingle());
+          if (existe) {
+            omitidos++;
+            continue;
+          }
+          const guardados = [];
+          for (let origen = 0; origen < tiposFuente.length; origen++) {
+            const vigente = actuales[origen];
+            const firma = vigente?.archivo && [vigente.archivo.name, vigente.archivo.size, vigente.cargadoEn ?? null];
+            const archivo = local.get(claveArchivoCorte(fecha, turno, origen)) ??
+              (firma && JSON.stringify(firma) === JSON.stringify(corteLocal.archivos?.[origen]) ? vigente : null);
+            const meta = await original(archivo);
+            if (meta) guardados.push({...meta, origen, configuracion:archivo.configuracion ?? {}});
+            else if (origen < 3 || corteLocal.archivos?.[origen]) sinOriginales++;
+          }
+          const ajustes = Object.fromEntries([turno, ...(turno === "cierre" ? ["ambos"] : [])]
+            .map(tipo => [tipo, ajustesManualesDelCorte(contenido, tipo)]));
+          const insertados = await importarFila("almacen_cortes", {fecha, turno, id:corteLocal.id,
+            decimal:corteLocal.decimal ?? ",", archivos:guardados, datos:corteLocal.datos, ajustes_importados:ajustes,
+            referencia:turno === "mediodia" ? referencia : null,
+            mediodia_id:turno === "cierre" ? corteLocal.mediodiaId ?? mediodiaId : null}, "fecha,turno");
+          cantidad += insertados.length;
+          originales += insertados.length ? guardados.length : 0;
+        }
+      }
+      const vista = local.get("sync:preferencias");
+      if (fechaISO(vista?.fecha) && turnos.includes(vista.tipo)) {
+        for (let origen = 0; origen < actuales.length; origen++) {
+          const meta = await original(actuales[origen]);
+          if (meta) await importarFila("almacen_cargas", {fecha:vista.fecha, turno:vista.tipo, origen,
+            archivo_id:meta.id, configuracion:actuales[origen].configuracion ?? {}}, "fecha,turno,origen");
+        }
+      }
+      await actualizar({forzar:true});
+      await avisarModal("Importación completada", `Cortes copiados: ${cantidad}. Originales asociados: ${originales}. Cortes ya existentes: ${omitidos}.` +
+        (sinOriginales ? ` Originales esperados que este navegador ya no conserva: ${sinOriginales}.` : ""));
+    } finally {
+      importando = false;
+      $("importar-nube").disabled = false;
+      renderFuentes();
+      programar();
+    }
+  }
+
+  return {activa, iniciar, permisoEdicion:() => rol === "edicion", lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
+    leer:clave => cache.get(clave), historial, seleccionarOtraCarga, guardarCarga, guardarMaestro, guardarCorte, guardarRevision,
+    archivosDeCorte, descargar, programar};
+})();

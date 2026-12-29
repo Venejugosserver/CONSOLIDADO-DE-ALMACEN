@@ -375,3 +375,20 @@ body:has(#clientes-pantalla[open]) { overflow: hidden; }
   .sync-panel .github-fields { grid-template-columns: minmax(0, 1fr); }
   .ampliar-texto { display: none; }
 }
+:root[data-acceso-nube="pendiente"] #almacen-aplicacion {
+  display: none;
+}
+
+.acceso-nube {
+  width: min(430px, calc(100% - 32px));
+  margin: 9vh auto;
+}
+
+.acceso-nube form, .acceso-nube label {
+  display: grid;
+  gap: 8px;
+}
+
+.acceso-nube form {
+  gap: 16px;
+}

@@ -4,18 +4,31 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#223a82">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=21">
+<link rel="stylesheet" href="./styles.css?v=24">
 <script defer src="./vendor/xlsx.full.min.js"></script>
 <script defer src="./engine.js?v=23"></script>
 <script defer src="./reportes.js?v=23"></script>
-<script defer src="./vistas.js?v=21"></script>
-<script defer src="./app.js?v=21"></script>
+<script defer src="./nube-config.js?v=24"></script>
+<script defer src="./nube-almacen.js?v=24"></script>
+<script defer src="./vistas.js?v=24"></script>
+<script defer src="./app.js?v=24"></script>
 <script defer src="./clientes.js?v=20"></script>
 <script defer src="./sincronizacion.js?v=19"></script>
-<script defer src="./admin.js?v=19"></script>
+<script defer src="./admin.js?v=24"></script>
+<script>if (new URLSearchParams(location.search).get("nube") === "1") document.documentElement.dataset.accesoNube = "pendiente";</script>
 </head>
 <body>
-<div class="layout">
+<section id="inicio-nube" class="panel acceso-nube" aria-labelledby="titulo-nube" hidden>
+  <img src="./assets/logo-venejugos.png" width="64" height="64" alt="Venejugos">
+  <h1 id="titulo-nube">Almacén y Despacho</h1>
+  <form id="acceso-nube">
+    <label>Correo de trabajo<input type="email" id="correo-nube" required autocomplete="username"></label>
+    <label>Contraseña<input type="password" id="clave-nube" required autocomplete="current-password"></label>
+    <button class="button primary" type="submit">Iniciar sesión</button>
+  </form>
+  <p id="estado-acceso-nube" role="status"></p>
+</section>
+<div class="layout" id="almacen-aplicacion">
   <aside class="sidebar">
     <a class="brand" href="#inicio"><span class="brand-icon" data-icon="box"></span><span>VENEJUGOS<small>Almacén y Despacho</small></span></a>
     <nav aria-label="Secciones">
@@ -26,7 +39,7 @@
       <a id="admin-link" href="#administracion"><span data-icon="lock"></span> Administración</a>
       <a href="#clientes"><span data-icon="users"></span> Maestro de clientes</a>
     </nav>
-    <div class="sidebar-note"><span data-icon="lock"></span><div><b>Datos de almacén</b><small>Sincronización cifrada con GitHub</small></div></div>
+    <div class="sidebar-note"><span data-icon="lock"></span><div><b>Datos de almacén</b><small id="nota-sincronizacion">Sincronización cifrada con GitHub</small></div></div>
   </aside>
   <main>
     <header class="workspace-heading">
@@ -65,6 +78,7 @@
         <button id="run" class="button primary"><span data-icon="check"></span> Procesar corte</button>
       </div>
       <p class="table-note" id="cut-reference" role="status" hidden></p>
+        <p id="modo-consulta" class="table-note" hidden>Acceso de solo consulta.</p>
       <p id="load-message" class="message" role="status" hidden></p>
       <p id="sync-inicio" class="message" role="status" hidden></p>
     </section>
@@ -85,8 +99,18 @@
         <div class="heading-icon" data-icon="upload"></div>
         <div><h2 id="admin-title">Administración</h2><p>Sincroniza los cortes y carga el maestro de clientes.</p></div>
       </div>
-      <section aria-labelledby="sync-title" class="sync-panel">
+      <section id="panel-nube" class="sync-panel" aria-labelledby="titulo-panel-nube" hidden>
+        <h3 id="titulo-panel-nube">Sincronización con Supabase</h3>
+        <p class="table-note" id="cuenta-nube"></p>
+        <div class="github-actions">
+          <button id="importar-nube" class="button primary" type="button">Importar datos de este navegador</button>
+          <button id="salir-nube" class="button secondary" type="button">Cerrar sesión</button>
+        </div>
+        <p id="estado-nube" class="table-note" role="status">Conectando…</p>
+      </section>
+      <section id="github-sincronizacion" aria-labelledby="sync-title" class="sync-panel">
         <h3 id="sync-title">Sincronización de datos</h3>
+        <p class="table-note"><a href="?nube=1">Abrir Almacén con Supabase</a></p>
         <p class="table-note">Publica el maestro de clientes, los archivos cargados y los ajustes manuales de la fecha seleccionada.</p>
         <form id="sync-form" autocomplete="off">
           <div class="github-actions">

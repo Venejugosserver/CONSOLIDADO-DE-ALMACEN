@@ -77,6 +77,9 @@
     }
   }
 
-  cargarPickingPublicado();
-  iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion });
+  if (nubeAlmacen.activa) nubeAlmacen.iniciar();
+  else {
+    cargarPickingPublicado();
+    iniciarSincronizacion({ solicitarGitHub, comprobarRespuesta, base64, validarConfiguracion });
+  }
 }

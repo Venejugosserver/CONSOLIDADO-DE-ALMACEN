@@ -26,6 +26,14 @@ El sitio es estático y puede alojarse en GitHub Pages. Incluye SheetJS Communit
 
 ## Sincronización entre dispositivos
 
+### Supabase
+
+Abre la herramienta con `?nube=1` e inicia sesión con tu cuenta autorizada de Almacén. Selecciona la fecha y el turno antes de cargar los reportes. Los archivos del borrador, los cortes procesados, los ajustes y el maestro se comparten automáticamente. En **Carga de Datos → Archivos cargados**, elige **Mediodía** o **Cierre del día** para descargar los originales de ese turno. Los borradores de ambos turnos tienen archivos independientes.
+
+Desde el navegador donde se guardaron los datos anteriores, abre **Administración → Importar datos de este navegador** e inicia la importación con una cuenta de edición. Puedes repetirla en otros equipos que tengan históricos. Si ya existe un corte para la misma fecha y turno en Supabase, se conserva la versión de Supabase. El resumen indica cuántos cortes y archivos pudo recuperar del navegador. La rutina diaria usa Supabase y los archivos se almacenan en un bucket privado.
+
+### Copia anterior de GitHub
+
 1. En **Administración**, usa el repositorio público `Venejugosserver/CONSOLIDADO-DE-ALMACEN` y la rama `main`. Ingresa un token con permiso de lectura y escritura en **Contents** para este repositorio y una frase de cifrado exclusiva de al menos 16 caracteres. Pulsa **Guardar y probar conexión**. Cada navegador conserva su token y su acceso de cifrado localmente.
 2. Selecciona la fecha en **Carga de Datos** y pulsa **Publicar cambios** en **Administración**. La publicación incluye el maestro, los archivos de la carga actual con sus mapeos y horas de carga, y las exclusiones y reincorporaciones manuales de ese día. Los resultados se reconstruyen con esos mismos archivos y la referencia de Mediodía cuando corresponda.
 3. En el segundo equipo, abre **Conexión de este dispositivo** y guarda la misma rama y frase. Para consultar basta con la frase. La copia se recupera al guardar la conexión, abrir la aplicación o recargar la página. Usa **Traer copia de GitHub** para comprobar manualmente la última publicación.
