@@ -11,6 +11,8 @@ CORTE DEL CONSOLIDADO DE VENTAS PARA EL PICKING DEL ALMACEN
 
 **Facturas a excluir** admite un cuarto archivo opcional con Fecha y Número de documento. Cada coincidencia de fecha y factura excluye todas sus líneas, incluso en el reporte de combos. **Ver ambos cortes** abre **Validación** con la columna **Corte** al principio de cada lista y de sus Excel. La etiqueta **usado en ambos cortes** identifica los registros o grupos que contribuyen a los dos turnos. Si se vuelve a procesar Mediodía, se debe actualizar el Cierre antes de consultar ambos juntos.
 
+En Mobilvendor, si una línea del día indica «solo para firma», «solo firmar» o una variante en **Comentario Cabecera** (columna CB), se excluyen todas las líneas de esa factura. El motivo aparece en **Registros excluidos** y en su Excel.
+
 En **Archivos cargados**, selecciona **Mediodía** o **Cierre del día** para volver a descargar los originales archivados al procesar el corte en la fecha seleccionada.
 
 ## Equivalencias de Mobilvendor

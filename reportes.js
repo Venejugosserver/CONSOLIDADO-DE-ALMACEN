@@ -54,6 +54,20 @@ function perfilReporte(headers) {
   return "";
 }
 
+function facturasSoloParaFirma(fuente, fecha, libros) {
+  const comentarioCabecera = 79; // Columna CB de ReporteGeneral.
+  const frase = /\b(?:(no|no es|no era|no se trata de) )?(?:solo|solamente|unicamente|exclusivamente) (?:(?:para|p) )?(?:(?:la|su) )?(?:firma|firmar|frima|fimra|fima)\b/g;
+  const documentos = new Set();
+  for (const fila of fuente.filas) {
+    const comentario = canon(valor(fila, comentarioCabecera)).replace(/[^\p{L}\d]+/gu, " ");
+    if (![...comentario.matchAll(frase)].some(([, negacion]) => !negacion)) continue;
+    if (fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904) !== fecha) continue;
+    const documento = normalizarDocumento(valor(fila, fuente.mapeo.documento, true));
+    if (documento) documentos.add(documento);
+  }
+  return documentos;
+}
+
 function rutaSinDia(zona) {
   return limpio(zona).replace(/^(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?=\s|\p{L}|\d|$)\s*/iu, "");
 }

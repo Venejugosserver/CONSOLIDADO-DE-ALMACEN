@@ -111,6 +111,7 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
   const revisadas = [];
   const duplicados = new Map();
   for (const fuente of fuentes) {
+    const soloParaFirma = fuente.nombre === "Mobilvendor" ? facturasSoloParaFirma(fuente, fecha, libros) : new Set();
     for (const fila of fuente.filas) {
       const dia = fechaISO(valor(fila, fuente.mapeo.fecha), libros, fuente.fecha1904);
       const registro = Object.fromEntries(Object.keys(campos).map(key => [key, limpio(valor(fila, fuente.mapeo[key], true))]));
@@ -125,6 +126,12 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
       revisadas.push(registro);
       const cantidadOriginal = valor(fila, fuente.mapeo.cantidad);
       const cantidad = cantidadNumerica(cantidadOriginal, decimal);
+      const documento = normalizarDocumento(registro.documento);
+      if (soloParaFirma.has(documento)) {
+        registro.cantidad = cantidad ?? cantidadOriginal;
+        incidencia("Aviso", "Factura solo para firma (Comentario Cabecera de Mobilvendor, columna CB).", true);
+        continue;
+      }
       if (!limpio(cantidadOriginal) || (cantidad !== null && cantidad <= 0)) {
         incidencia("Aviso", "Cantidad vacía, cero o negativa.", true);
         continue;
@@ -137,7 +144,7 @@ function procesarCorte({ fuentes, catalogo, fecha, decimal, mediodia, exclusione
       if (fuente.perfil) registro.equivalencias = datosEquivalentes(fuente, fila, dia, cantidad, decimal, libros);
       registro.alterno = registro.equivalencias?.alterno || registro.alterno;
       const procesadaMediodia = yaProcesada(ventasMediodia, claveVenta(registro));
-      if (lista.documentos.has(normalizarDocumento(registro.documento))) {
+      if (lista.documentos.has(documento)) {
         ventasPorLista++;
         incidencia("Aviso", "Factura en el archivo de exclusiones.", true, !procesadaMediodia);
         continue;
