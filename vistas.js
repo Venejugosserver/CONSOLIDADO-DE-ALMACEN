@@ -18,6 +18,7 @@ const columnasExclusion = [
   ["origen", "Origen"], ["documento", "Documento"], ["codigo", "Código"], ["descripcion", "Nombre del producto"],
   ["unidad", "Tipo de unidad"], ["cantidad", "Cantidad"], ["motivo", "Motivo"]
 ];
+const columnasProductosExcluidos = columnasExclusion.slice(2);
 const columnasFacturacion = [["origen", "Sistema"], ["documento", "Número de factura"], ["cliente", "Nombre del cliente"], ["observaciones", "Observaciones"]];
 const columnaCorte = ["corteVisible", "Corte"];
 
@@ -173,10 +174,10 @@ function tabla(filas, cols, opciones = {}) {
     <tr>${encabezados}</tr></thead><tbody>${cuerpo}</tbody></table></div>`;
 }
 
-function agruparFacturas(lineas) {
+function agruparFacturas(lineas, identificar = claveFactura) {
   const documentos = new Map();
   for (const item of [...lineas].sort(ordenProducto)) {
-    const clave = claveFactura(item);
+    const clave = identificar(item);
     const factura = documentos.get(clave) ?? { origen: item.origen, documento: item.documento, rif: item.rif, cliente: item.cliente,
       clave, negocio: item.negocio, linea: item.linea, productos: [] };
     factura.tipoCorte = unirTiposCorte(factura.tipoCorte, item.tipoCorte);
@@ -237,7 +238,7 @@ function datosImprimibles() {
 
 function mostrarAvisoImpresion() {
   if (corte?.incidencias.some(item => item.tipo === "Error")) {
-    return avisarModal("Revisa los registros excluidos", "Corrige los errores del corte antes de imprimir.");
+    return avisarModal("Revisa Facturas excluidas", "Corrige los errores del corte antes de imprimir.");
   }
   if (nubeAlmacen.consulta) {
     return avisarModal("Impresión pendiente", "Almacén debe guardar los encargados del corte antes de imprimir.");
@@ -262,24 +263,28 @@ function indicadoresCorte({ validas, revisadas, combos, tipo }) {
   ];
 }
 
+function tarjetasIndicadores(indicadores) {
+  return `<div class="stats">${indicadores.map(([total, etiqueta, descripcion]) =>
+    `<div class="stat" title="${escapeHTML(descripcion)}"><b>${numero.format(total)}</b><span>${escapeHTML(etiqueta)}</span></div>`).join("")}</div>`;
+}
 
 function renderCorte() {
   const errores = corte.incidencias.some(item => item.tipo === "Error");
-  const vistas = [["detalle", "Detalle"], ["resumen", "Por producto"], ["combos", "Combos"], ["incidencias", "Registros excluidos"]];
+  const vistas = [["detalle", "Detalle"], ["resumen", "Por producto"], ["combos", "Combos"], ["incidencias", "Facturas excluidas"]];
   const el = $("validation-body");
   el.className = "";
   el.innerHTML = `
     <p class="turno-resumen"><strong>${nombresCorte[corte.tipo]}</strong> · ${escapeHTML(corte.fecha)}</p>
     ${corte.ventasPorLista || corte.combosPorLista ? `<p class="notice">Excluidas por lista: ${numero.format(corte.ventasPorLista)} líneas de venta y ${numero.format(corte.combosPorLista)} filas de combos.</p>` : ""}
     ${corte.tipo === "cierre" ? `<p class="notice">Excluidas del mediodía: ${numero.format(corte.ventasExcluidas)} líneas de venta y ${numero.format(corte.combosExcluidos)} filas de combos.</p>` : ""}
-    <div class="stats">${indicadoresCorte(corte).map(([total, label, descripcion]) => `<div class="stat" title="${descripcion}"><b>${total === null ? "—" : numero.format(total)}</b><span>${label}</span></div>`).join("")}</div>
-    ${errores ? '<div class="notice error">Revisa los registros excluidos por errores en el archivo antes de descargar o imprimir.</div>' : ""}
+    ${tarjetasIndicadores(indicadoresCorte(corte))}
+    ${errores ? '<div class="notice error">Revisa las incidencias en Facturas excluidas antes de descargar o imprimir.</div>' : ""}
     <div class="result-bar"><div class="tabs" role="group" aria-label="Vista del corte">
       ${vistas.map(([key, titulo]) => `<button data-tab="${key}" aria-pressed="${key === tab}">${titulo}</button>`).join("")}
     </div><div class="actions">
       <button id="export-main" class="button secondary" ${errores || !corte.validas.length ? "disabled" : ""}>Excel del corte</button>
       <button id="export-combos" class="button secondary" ${errores || !corte.combos.some(item => item.unidades > 0) ? "disabled" : ""}>Excel de combos</button>
-      <button id="export-excluidos" class="button secondary" ${registrosExcluidos().length ? "" : "disabled"}>Excel de registros excluidos</button>
+      <button id="export-excluidos" class="button secondary" ${registrosExcluidos().length ? "" : "disabled"}>Excel de facturas excluidas</button>
     </div></div>
     <label for="buscar-factura" class="busqueda-validacion">Buscar registro<input type="search" id="buscar-factura"
       placeholder="Factura, cliente, producto, combo…" value="${escapeHTML(consultaValidacion)}"></label>
@@ -292,8 +297,8 @@ function renderCorte() {
   }));
   $("export-main").addEventListener("click", exportarCorte);
   $("export-combos").addEventListener("click", exportarCombos);
-  $("export-excluidos").addEventListener("click", () => exportar("registros-excluidos", [
-    ["Registros excluidos", conTipoCorte(registrosExcluidos()), [columnaCorte, ...columnasExclusion]]
+  $("export-excluidos").addEventListener("click", () => exportar("facturas-excluidas", [
+    ["Facturas excluidas", conTipoCorte(registrosExcluidos()), [columnaCorte, ...columnasExclusion]]
   ]));
   $("buscar-factura").addEventListener("input", event => {
     consultaValidacion = event.target.value;
@@ -383,26 +388,64 @@ function registrosExcluidos() {
     .filter(item => item.excluido || item.tipo === "Error").sort(ordenProducto);
 }
 
+const esReintegrable = item => item.reintegrable && item.cantidad > 0;
+
 function renderExclusiones(el) {
   const editable = !nubeAlmacen.activa || nubeAlmacen.permisoEdicion();
+  const facturas = agruparFacturas(registrosExcluidos(), item => item.documento ? claveFactura(item) : "registro:" + item.indice)
+    .map(factura => ({...factura, motivo:[...new Set(factura.productos.map(item => item.motivo).filter(Boolean))].join(" · ")}));
   const cols = conColumnaCorte([
-    ...(editable ? [["seleccion", "Seleccionar", item => casilla("data-excluido=" + item.indice, "Seleccionar registro " + (item.codigo || item.documento),
-      registrosSeleccionados.has(item.indice), item.reintegrable)]] : []),
-    ...columnasExclusion
+    ...(editable ? [["seleccion", "Seleccionar", (factura, i) => casilla("data-factura-excluida=" + i,
+      "Seleccionar factura " + (factura.documento || "sin número"), false, factura.productos.some(esReintegrable))]] : []),
+    ["origen", "Origen"], ["documento", "Documento", factura => escapeHTML(factura.documento || "Sin número")],
+    ["motivo", "Motivo"],
+    ["accion", "Registro", (_, i) => `<button type="button" class="file-button ver-registro" data-ver-excluida="${i}">Ver registro</button>`]
   ]);
-  const filas = buscarEnFilas(conTipoCorte(registrosExcluidos()), cols);
+  const filas = buscarEnFilas(conTipoCorte(facturas), cols,
+    factura => factura.productos.flatMap(item => columnasProductosExcluidos.map(([campo]) => item[campo])));
   el.innerHTML = (editable ? `<div class="revision-bar"><button id="anadir-registros" class="button primary">Añadir al reporte</button>
-    <p class="table-note">Puedes reincorporar registros válidos con cantidad positiva.</p></div>` : "") + tabla(filas, cols, { orden: "exclusiones" });
-  if (!editable) return;
+    <p class="table-note">Puedes seleccionar una factura o elegir productos en Ver registro.</p></div>` : "") + tabla(filas, cols, { orden: "exclusiones" });
+
   const boton = $("anadir-registros");
-  boton.disabled = !registrosSeleccionados.size || guardandoRevision;
-  el.querySelectorAll("[data-excluido]").forEach(input => input.addEventListener("change", () => {
-    const indice = Number(input.dataset.excluido);
-    if (input.checked) registrosSeleccionados.add(indice);
-    else registrosSeleccionados.delete(indice);
+  const casillas = [...el.querySelectorAll("[data-factura-excluida]")];
+  const paraReintegrar = input => filas[Number(input.dataset.facturaExcluida)].productos.filter(esReintegrable);
+  const actualizarSeleccion = () => {
+    if (!editable) return;
     boton.disabled = !registrosSeleccionados.size || guardandoRevision;
+    for (const input of casillas) {
+      const productos = paraReintegrar(input);
+      const seleccionados = productos.filter(item => registrosSeleccionados.has(item.indice)).length;
+      input.checked = seleccionados > 0 && seleccionados === productos.length;
+      input.indeterminate = seleccionados > 0 && seleccionados < productos.length;
+    }
+  };
+  casillas.forEach(input => input.addEventListener("change", () => {
+    for (const item of paraReintegrar(input)) seleccionarExcluido(item.indice, input.checked);
+    actualizarSeleccion();
   }));
-  boton.addEventListener("click", restaurarRegistros);
+  el.querySelectorAll("[data-ver-excluida]").forEach(abrir => abrir.addEventListener("click", () => {
+    const factura = filas[Number(abrir.dataset.verExcluida)];
+    const productos = conTipoCorte(factura.productos);
+    const columnas = conColumnaCorte([
+      ...(editable ? [["seleccion", "Seleccionar", item => casilla("data-producto-excluido=" + item.indice,
+        "Seleccionar producto " + (item.codigo || item.descripcion || item.indice),
+        registrosSeleccionados.has(item.indice), esReintegrable(item))]] : []),
+      ...columnasProductosExcluidos
+    ]);
+    const titulo = factura.documento ? "Factura excluida " + factura.documento : "Registro sin número de factura";
+    avisarModal(titulo, factura.origen ?? "", { contenido: tabla(productos, columnas, { orden: "productos-excluidos" }) });
+    $("aviso-contenido").querySelectorAll("[data-producto-excluido]").forEach(input => input.addEventListener("change", () => {
+      seleccionarExcluido(Number(input.dataset.productoExcluido), input.checked);
+      actualizarSeleccion();
+    }));
+  }));
+  boton?.addEventListener("click", restaurarRegistros);
+  actualizarSeleccion();
+}
+
+function seleccionarExcluido(indice, seleccionado) {
+  if (seleccionado) registrosSeleccionados.add(indice);
+  else registrosSeleccionados.delete(indice);
 }
 
 function recalcularRevision(actual, validas, incidencias, combos = actual.combos) {
@@ -538,7 +581,7 @@ async function excluirFacturas() {
 async function restaurarRegistros() {
   if (!registrosSeleccionados.size || guardandoRevision) return;
   const seleccion = new Set(registrosSeleccionados);
-  const recuperar = corte.incidencias.filter((item, i) => seleccion.has(i) && item.reintegrable && item.cantidad > 0);
+  const recuperar = corte.incidencias.filter((item, i) => seleccion.has(i) && esReintegrable(item));
   const cambio = restaurarFilasDelCorte(corte, recuperar);
   const ajuste = { accion: "restaurar-filas", filas: contarRepeticiones(recuperar.map(claveFilaManual)) };
   registrosSeleccionados.clear();
@@ -673,10 +716,17 @@ function imprimirLista(titulo, filas, cols, anchos) {
 }
 
 function renderFacturacion() {
-  const filas = corte ? agruparFacturas(corte.validas).sort((a, b) =>
-    ordenTexto(a.documento, b.documento) || ordenTexto(a.origen, b.origen)) : [];
+  const ventas = corte?.validas ?? [];
+  const filas = agruparFacturas(ventas).sort((a, b) => ordenTexto(a.documento, b.documento) || ordenTexto(a.origen, b.origen));
+  const contarFacturas = facturas => new Set(facturas.map(item => normalizarDocumento(item.documento)).filter(Boolean)).size;
+  const indicadores = [
+    [contarFacturas(filas), "Facturas del corte", "Números de factura únicos."],
+    [new Set(ventas.map(item => rifCliente(item.rif)).filter(Boolean)).size, "Clientes del corte", "RIF únicos."],
+    [contarFacturas(filas.filter(item => item.origen === "Mobilvendor")), "Facturas Mobilvendor", "Números de factura únicos de Mobilvendor."],
+    [contarFacturas(filas.filter(item => item.origen === "Diamondsoft")), "Facturas Módulo B", "Números de factura únicos de Diamondsoft."]
+  ];
   const el = $("facturacion-body");
-  el.innerHTML = tabla(filas, columnasFacturacion, { orden: "reporte-facturacion" }) + (filas.length
+  el.innerHTML = tarjetasIndicadores(indicadores) + tabla(filas, columnasFacturacion, { orden: "reporte-facturacion" }) + (filas.length
     ? '<div class="revision-bar"><button id="print-facturacion" class="button primary">Imprimir reporte de facturación</button></div>' : "");
   $("print-facturacion")?.addEventListener("click", () => {
     if (!datosImprimibles()) return mostrarAvisoImpresion();

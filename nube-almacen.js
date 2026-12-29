@@ -108,7 +108,33 @@ const nubeAlmacen = (() => {
       /already exists|duplicate/i.test(error?.message ?? "");
   }
 
-  async function guardarOriginal(archivo, cargadoEn, id) {
+  async function subirConProgreso(archivo, meta, informar) {
+    const {session} = resultado(await cliente.auth.getSession());
+    if (!session?.access_token) throw new Error("Inicia sesión de nuevo para cargar el maestro.");
+    informar("Subiendo el maestro a Supabase…", 0);
+    return new Promise((resolve, reject) => {
+      const peticion = new XMLHttpRequest();
+      peticion.upload.addEventListener("progress", evento => {
+        informar("Subiendo el maestro a Supabase…", evento.lengthComputable && evento.total > 0
+          ? Math.round(evento.loaded * 100 / evento.total) : undefined);
+      });
+      peticion.upload.addEventListener("load", () => informar("Verificando el archivo en Supabase…"));
+      peticion.addEventListener("load", () => {
+        if (peticion.status >= 200 && peticion.status < 300) return resolve(null);
+        resolve({error:peticion.response?.error, message:peticion.response?.message ?? "HTTP " + peticion.status});
+      });
+      peticion.addEventListener("error", () => reject(new Error("Se interrumpió la conexión durante la carga del maestro.")));
+      peticion.addEventListener("abort", () => reject(new Error("Se canceló la carga del maestro.")));
+      peticion.open("POST", configuracionNube.url + "/storage/v1/object/" + bucket + "/" + meta.id);
+      peticion.responseType = "json";
+      peticion.setRequestHeader("apikey", configuracionNube.clavePublica);
+      peticion.setRequestHeader("Authorization", "Bearer " + session.access_token);
+      peticion.setRequestHeader("Content-Type", meta.tipo_mime);
+      peticion.send(archivo);
+    });
+  }
+
+  async function guardarOriginal(archivo, cargadoEn, id, informar) {
     const meta = { id, nombre: archivo.name, bytes: archivo.size,
       tipo_mime: archivo.type || "application/octet-stream", cargado_en: cargadoEn ?? new Date().toISOString() };
     const existente = resultado(await cliente.from("almacen_archivos").select(camposArchivo).eq("id", id).maybeSingle());
@@ -116,10 +142,12 @@ const nubeAlmacen = (() => {
       if (existente.nombre !== meta.nombre || Number(existente.bytes) !== meta.bytes) throw new Error("El original cambió. Vuelve a cargarlo.");
       return existente;
     }
-    const subida = await cliente.storage.from(bucket).upload(id, archivo, {upsert:false, contentType:meta.tipo_mime});
-    if (subida.error && !esConflicto({message:subida.error.message, codigo:subida.error.error})) {
-      throw new Error("No se pudo guardar «" + meta.nombre + "» en Supabase. " + subida.error.message);
+    const error = informar ? await subirConProgreso(archivo, meta, informar)
+      : (await cliente.storage.from(bucket).upload(id, archivo, {upsert:false, contentType:meta.tipo_mime})).error;
+    if (error && !esConflicto({message:error.message, codigo:error.error})) {
+      throw new Error("No se pudo guardar «" + meta.nombre + "» en Supabase. " + error.message);
     }
+    informar?.("Registrando el maestro de clientes…");
     resultado(await cliente.from("almacen_archivos").upsert(meta, {onConflict:"id", ignoreDuplicates:true}));
     return meta;
   }
@@ -154,9 +182,9 @@ const nubeAlmacen = (() => {
     cargas.set(origen, guardado);
   }
 
-  async function guardarMaestro(registro) {
+  async function guardarMaestro(registro, informar) {
     exigirEdicion();
-    const meta = await guardarOriginal(registro.archivo, registro.cargadoEn, crypto.randomUUID());
+    const meta = await guardarOriginal(registro.archivo, registro.cargadoEn, crypto.randomUUID(), informar);
     resultado(await cliente.from("almacen_maestro").upsert({id:true, archivo_id:meta.id, hojas:registro.hojas}));
     cache.set("maestro-clientes", registro);
     maestroId = meta.id;
@@ -262,7 +290,7 @@ const nubeAlmacen = (() => {
       const firma = JSON.stringify([fecha, tipoVista, nuevoCorte?.idLocal, nuevoCorte?.revision,
         nuevoCorte?.encargados, ...acciones.map(item => item.id)]);
       if (nuevoCorte && (firma !== firmaVista || !corte)) {
-        presentarCorte(nuevoCorte);
+        presentarCorte(nuevoCorte, corte?.fecha === nuevoCorte.fecha && corte?.tipo === nuevoCorte.tipo);
       } else if (!nuevoCorte && corte && (!mismoTurno || tipoVista === "ambos")) {
         invalidar();
       }
@@ -319,6 +347,24 @@ const nubeAlmacen = (() => {
     if (!rol) return;
     temporizador = setTimeout(() => actualizar().catch(error =>
       actualizarEstado("No se pudo sincronizar. " + error.message, true)), espera);
+  }
+
+  async function refrescarDatos() {
+    const boton = $("refrescar-datos");
+    if (ocupado()) {
+      actualizarEstado("Los datos se refrescarán cuando termine la operación en curso.");
+      programar(0);
+      return;
+    }
+    boton.disabled = true;
+    actualizarEstado("Refrescando datos desde Supabase…");
+    try {
+      await actualizar();
+    } catch (error) {
+      actualizarEstado("No se pudo refrescar. " + error.message, true);
+    } finally {
+      boton.disabled = false;
+    }
   }
 
   function seleccionarOtraCarga() {
@@ -404,8 +450,7 @@ const nubeAlmacen = (() => {
       usuario = sesion.user.id;
       estadoSesion++;
       $("cuenta-nube").textContent = sesion.user.email;
-      $("importar-nube").hidden = rol !== "edicion";
-      $("importar-copia-github").hidden = rol !== "edicion";
+      $("recuperacion-nube").hidden = rol !== "edicion" || opciones.get("recuperar") !== "1";
       $("gestion-enlace").hidden = rol !== "edicion";
       $("modo-consulta").hidden = rol !== "consulta";
       const anterior = localStorage.getItem("almacen.nube.fecha");
@@ -652,6 +697,7 @@ const nubeAlmacen = (() => {
     cerrarVista("Conectando con Supabase…");
     $("github-sincronizacion").hidden = true;
     $("panel-nube").hidden = false;
+    $("sesion-nube").hidden = false;
     $("nota-sincronizacion").textContent = "Sincronización con Supabase";
     try {
       await cargarCliente();
@@ -683,6 +729,7 @@ const nubeAlmacen = (() => {
         await cliente.auth.signOut({scope:"local"});
         cerrarVista();
       });
+      $("refrescar-datos").addEventListener("click", refrescarDatos);
       $("importar-nube").addEventListener("click", () => importar().catch(error => actualizarEstado(error.message, true)));
       $("importar-copia-github").addEventListener("click", () =>
         importar(recuperarGitHub).catch(error => avisarModal("No se pudo completar la importación", error.message)));

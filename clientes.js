@@ -50,11 +50,6 @@
   let filtroRuta = "";
   let posicionAlVolver;
 
-  const rifCliente = dato => {
-    const id = encabezado(dato);
-    return /\d/.test(id) ? id : "";
-  };
-
   function leerHojaMaestra(libro, nombre) {
     const hoja = libro.Sheets[nombre];
     if (!hoja?.["!ref"]) return [];

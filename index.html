@@ -5,15 +5,15 @@
 <meta name="theme-color" content="#223a82">
 <meta name="referrer" content="no-referrer">
 <title>Cortes de picking · Almacén</title>
-<link rel="stylesheet" href="./styles.css?v=30">
+<link rel="stylesheet" href="./styles.css?v=31">
 <script defer src="./vendor/xlsx.full.min.js"></script>
-<script defer src="./engine.js?v=23"></script>
+<script defer src="./engine.js?v=31"></script>
 <script defer src="./reportes.js?v=23"></script>
 <script defer src="./nube-config.js?v=24"></script>
-<script defer src="./nube-almacen.js?v=30"></script>
-<script defer src="./vistas.js?v=29"></script>
-<script defer src="./app.js?v=30"></script>
-<script defer src="./clientes.js?v=20"></script>
+<script defer src="./nube-almacen.js?v=31"></script>
+<script defer src="./vistas.js?v=31"></script>
+<script defer src="./app.js?v=31"></script>
+<script defer src="./clientes.js?v=31"></script>
 <script defer src="./sincronizacion.js?v=26"></script>
 <script defer src="./admin.js?v=27"></script>
 <script>
@@ -113,17 +113,23 @@
     <section class="panel" id="administracion" aria-labelledby="admin-title" hidden>
       <div class="panel-head">
         <div class="heading-icon" data-icon="upload"></div>
-        <div><h2 id="admin-title">Administración</h2><p>Sincroniza los cortes y carga el maestro de clientes.</p></div>
+        <div><h2 id="admin-title">Administración</h2><p>Gestiona el acceso y el maestro de clientes.</p></div>
+      </div>
+      <div id="sesion-nube" class="sesion-admin" hidden>
+        <span id="cuenta-nube"></span>
+        <button id="salir-nube" class="button secondary" type="button">Cerrar sesión</button>
       </div>
       <section id="panel-nube" class="sync-panel" aria-labelledby="titulo-panel-nube" hidden>
-        <h3 id="titulo-panel-nube">Sincronización con Supabase</h3>
-        <p class="table-note" id="cuenta-nube"></p>
+        <h3 id="titulo-panel-nube">Sincronización automática</h3>
+        <button id="refrescar-datos" class="button secondary" type="button">Refrescar datos</button>
+        <p id="estado-nube" class="table-note" role="status">Conectando…</p>
+      </section>
+      <section id="recuperacion-nube" class="sync-panel" aria-labelledby="titulo-recuperacion" hidden>
+        <h3 id="titulo-recuperacion">Recuperar datos anteriores</h3>
         <div class="github-actions">
           <button id="importar-nube" class="button primary" type="button">Importar datos de este navegador</button>
           <button id="importar-copia-github" class="button secondary" type="button">Importar copia de GitHub</button>
-          <button id="salir-nube" class="button secondary" type="button">Cerrar sesión</button>
         </div>
-        <p id="estado-nube" class="table-note" role="status">Conectando…</p>
       </section>
       <details id="gestion-enlace" class="sync-panel" hidden>
         <summary>Enlace de consulta en vivo</summary>
@@ -166,6 +172,10 @@
         <input class="file-input" type="file" id="maestro-archivo" accept=".xlsx,.xls,.xlsm,.xlsb"
           aria-label="Cargar maestro de clientes" aria-describedby="maestro-hojas">
         <p class="table-note" id="maestro-guardado" hidden></p>
+        <div class="maestro-progreso" id="maestro-progreso" hidden>
+          <p id="maestro-fase" class="table-note" role="status"></p>
+          <progress id="maestro-barra" max="100" aria-label="Progreso de carga del maestro de clientes"></progress>
+        </div>
         <p class="message" id="maestro-mensaje" role="status" hidden></p>
       </section>
     </section>

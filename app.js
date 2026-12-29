@@ -327,6 +327,16 @@ async function cargarMaestro(archivo) {
   guardandoMaestro = true;
   entrada.disabled = true;
   aviso.hidden = true;
+  const progreso = $("maestro-progreso");
+  const fase = $("maestro-fase");
+  const barra = $("maestro-barra");
+  const informar = (texto, porcentaje) => {
+    if (fase.textContent !== texto) fase.textContent = texto;
+    if (porcentaje === undefined) barra.removeAttribute("value");
+    else barra.value = porcentaje;
+  };
+  informar("Validando las hojas del Excel…");
+  progreso.hidden = false;
   try {
     if (!/\.(xlsx|xls|xlsm|xlsb)$/i.test(archivo.name)) throw new Error("Selecciona un archivo Excel.");
     const libro = XLSX.read(await archivo.arrayBuffer(), { type: "array", bookSheets: true });
@@ -334,8 +344,11 @@ async function cargarMaestro(archivo) {
     const faltantes = hojasMaestro.filter((_, i) => !hojas[i]);
     if (faltantes.length) throw new Error("Faltan estas hojas: " + faltantes.join(", ") + ".");
     const guardado = { archivo, hojas, cargadoEn: new Date().toISOString() };
-    if (nubeAlmacen.activa) await nubeAlmacen.guardarMaestro(guardado);
-    else await operarReporte(claveMaestro, "readwrite", almacen => almacen.put(guardado, claveMaestro));
+    if (nubeAlmacen.activa) await nubeAlmacen.guardarMaestro(guardado, informar);
+    else {
+      informar("Guardando el maestro en este navegador…");
+      await operarReporte(claveMaestro, "readwrite", almacen => almacen.put(guardado, claveMaestro));
+    }
     mostrarMaestro(guardado);
     aviso.textContent = "Maestro de clientes cargado y guardado.";
     aviso.classList.remove("error");
@@ -343,10 +356,12 @@ async function cargarMaestro(archivo) {
     aviso.textContent = error.message || "No se pudo guardar el maestro de clientes.";
     aviso.classList.add("error");
   } finally {
+    progreso.hidden = true;
     aviso.hidden = false;
     entrada.value = "";
-    entrada.disabled = false;
     guardandoMaestro = false;
+    if (nubeAlmacen.activa) renderFuentes();
+    else entrada.disabled = false;
   }
 }
 
@@ -661,10 +676,10 @@ function invalidar() {
 
 function presentarCorte(resultado, conservarVista = false) {
   corte = resultado;
-  if (!conservarVista) {
-    tab = "detalle";
-    reiniciarRevision();
-  }
+  const busqueda = conservarVista ? consultaValidacion : "";
+  if (!conservarVista) tab = "detalle";
+  reiniciarRevision();
+  consultaValidacion = busqueda;
   cargarResponsables();
   renderCorte();
   renderPicking();

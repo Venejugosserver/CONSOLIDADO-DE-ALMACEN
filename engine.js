@@ -17,6 +17,10 @@ const campos = {
 const limpio = value => String(value ?? "").trim();
 const canon = value => limpio(value).normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ");
 const encabezado = value => canon(value).replace(/[^a-z0-9]/g, "");
+const rifCliente = dato => {
+  const id = encabezado(dato);
+  return /\d/.test(id) ? id : "";
+};
 const iguales = (a, b) => limpio(a).toUpperCase() === limpio(b).toUpperCase();
 const llave = values => JSON.stringify(values.map(value => limpio(value).toUpperCase()));
 

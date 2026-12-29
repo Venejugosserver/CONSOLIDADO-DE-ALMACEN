@@ -416,3 +416,15 @@ body:has(#clientes-pantalla[open]) { overflow: hidden; }
 #gestion-enlace summary { cursor: pointer; font-weight: 700; }
 #gestion-enlace > label:not([hidden]) { display: grid; gap: 6px; margin: 12px 0; }
 #gestion-enlace .github-actions { flex-wrap: wrap; }
+.sesion-admin:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+  color: var(--muted);
+}
+#panel-nube #refrescar-datos { margin: 4px 0 8px; }
+.maestro-progreso:not([hidden]) { display: grid; gap: 6px; margin-top: 12px; }
+.maestro-progreso progress { width: min(100%, 400px); height: 12px; accent-color: var(--azul); }
