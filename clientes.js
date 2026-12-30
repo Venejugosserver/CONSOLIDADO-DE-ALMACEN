@@ -163,7 +163,7 @@
         !articulosCombo.has(llave([normalizarDocumento(item.documento), codigoVisible(item)]));
     });
     const formatear = (item, estado) => ({
-      ...item, codigo: codigoVisible(item), estado, turno: nombresCorte[item.tipoCorte ?? datos.tipo]
+      ...item, codigo: codigoVisible(item), motivo: motivoExclusionVisible(item.motivo), estado, turno: nombresCorte[item.tipoCorte ?? datos.tipo]
     });
     return [
       ...incluidos.map(item => formatear(item, "Incluido")),

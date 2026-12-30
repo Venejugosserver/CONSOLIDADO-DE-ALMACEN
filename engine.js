@@ -84,7 +84,9 @@ function yaProcesada(conteo, clave) {
 }
 
 const normalizarDocumento = value => limpio(value).toUpperCase().replace(/^0+(?=\d+$)/, "");
-const motivoSoloParaFirma = "Factura solo para firma (Comentario Cabecera de Mobilvendor, columna CB).";
+const motivoSoloParaFirma = "Factura solo para firma.";
+const motivoExclusionVisible = motivo => motivo === "Factura solo para firma (Comentario Cabecera de Mobilvendor, columna CB)."
+  ? motivoSoloParaFirma : motivo;
 
 function leerExclusiones(fuente, fecha, libros) {
   const documentos = new Set();

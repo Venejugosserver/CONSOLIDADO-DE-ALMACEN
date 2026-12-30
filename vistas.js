@@ -384,7 +384,7 @@ function renderDetalleFacturas(el) {
 }
 
 function registrosExcluidos() {
-  return corte.incidencias.map((item, indice) => ({ ...item, codigo: codigoVisible(item), indice }))
+  return corte.incidencias.map((item, indice) => ({ ...item, codigo: codigoVisible(item), motivo: motivoExclusionVisible(item.motivo), indice }))
     .filter(item => item.excluido || item.tipo === "Error").sort(ordenProducto);
 }
 
