@@ -429,13 +429,13 @@ function renderExclusiones(el) {
     const productos = conTipoCorte(factura.productos);
     const rif = productos.find(item => limpio(item.rif))?.rif;
     const cliente = productos.find(item => limpio(item.cliente))?.cliente;
-    const columnas = conColumnaCorte([
-      ...columnasClienteFactura,
-      ...(editable ? [["seleccion", "Seleccionar", item => casilla("data-producto-excluido=" + item.indice,
+    const columnas = editable ? [
+      ["seleccion", "Seleccionar", item => casilla("data-producto-excluido=" + item.indice,
         "Seleccionar producto " + (item.codigo || item.descripcion || item.indice),
-        registrosSeleccionados.has(item.indice), esReintegrable(item))]] : []),
-      ...columnasProductosExcluidos
-    ]);
+        registrosSeleccionados.has(item.indice), esReintegrable(item))],
+      ...columnasClienteFactura,
+      ...conColumnaCorte(columnasProductosExcluidos)
+    ] : conColumnaCorte([...columnasClienteFactura, ...columnasProductosExcluidos]);
     const tablaProductos = (datos = {}) => tabla(productos.map(item => ({
       ...item,
       rif: limpio(item.rif) || rif || datos.rif || "—",
