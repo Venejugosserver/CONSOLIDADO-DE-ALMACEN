@@ -23,6 +23,13 @@ const nubeAlmacen = (() => {
     return data;
   }
 
+  async function consultarClienteExcluido(fecha, turno, factura) {
+    return resultado(await cliente.rpc("almacen_cliente_factura_excluida", {
+      enlace: claveConsulta, fecha_consulta: fecha, turno_consulta: turno,
+      origen_consulta: factura.origen ?? "", documento_consulta: normalizarDocumento(factura.documento)
+    }).abortSignal(AbortSignal.timeout(12000)));
+  }
+
   async function paginar(consulta) {
     const filas = [];
     for (let inicio = 0; ; inicio += 500) {
@@ -919,5 +926,5 @@ const nubeAlmacen = (() => {
   return {activa, consulta, claveConsulta, iniciar, permisoEdicion, fijarJornada,
     lista:() => Boolean(rol && fechaCargada && !actualizando && !importando),
     leer:clave => cache.get(clave), historial, seleccionarOtraCarga, guardarCarga, guardarMaestro, guardarCorte, guardarRevision,
-    archivosDeCorte, descargar, programar, mostrarRevisionPendiente};
+    archivosDeCorte, descargar, consultarClienteExcluido, programar, mostrarRevisionPendiente};
 })();

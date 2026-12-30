@@ -424,30 +424,45 @@ function renderExclusiones(el) {
     for (const item of paraReintegrar(input)) seleccionarExcluido(item.indice, input.checked);
     actualizarSeleccion();
   }));
-  el.querySelectorAll("[data-ver-excluida]").forEach(abrir => abrir.addEventListener("click", () => {
+  el.querySelectorAll("[data-ver-excluida]").forEach(abrir => abrir.addEventListener("click", async () => {
     const factura = filas[Number(abrir.dataset.verExcluida)];
     const productos = conTipoCorte(factura.productos);
-    if (!nubeAlmacen.consulta) {
-      const rif = productos.find(item => limpio(item.rif))?.rif;
-      const cliente = productos.find(item => limpio(item.cliente))?.cliente;
-      for (const item of productos) {
-        item.rif = limpio(item.rif) || rif || "—";
-        item.cliente = limpio(item.cliente) || cliente || "—";
-      }
-    }
+    const rif = productos.find(item => limpio(item.rif))?.rif;
+    const cliente = productos.find(item => limpio(item.cliente))?.cliente;
     const columnas = conColumnaCorte([
-      ...(nubeAlmacen.consulta ? [] : columnasClienteFactura),
+      ...columnasClienteFactura,
       ...(editable ? [["seleccion", "Seleccionar", item => casilla("data-producto-excluido=" + item.indice,
         "Seleccionar producto " + (item.codigo || item.descripcion || item.indice),
         registrosSeleccionados.has(item.indice), esReintegrable(item))]] : []),
       ...columnasProductosExcluidos
     ]);
+    const tablaProductos = (datos = {}) => tabla(productos.map(item => ({
+      ...item,
+      rif: limpio(item.rif) || rif || datos.rif || "—",
+      cliente: limpio(item.cliente) || cliente || datos.cliente || "—"
+    })), columnas, { orden: "productos-excluidos" });
+    const consultar = nubeAlmacen.consulta && factura.documento && (!rif || !cliente);
+    const {fecha, tipo} = corte;
     const titulo = factura.documento ? "Factura excluida " + factura.documento : "Registro sin número de factura";
-    avisarModal(titulo, factura.origen ?? "", { contenido: tabla(productos, columnas, { orden: "productos-excluidos" }) });
+    const aviso = consultar ? '<p id="estado-cliente-excluido" class="table-note" role="status">Consultando los datos del cliente…</p>' : "";
+    avisarModal(titulo, factura.origen ?? "", { contenido: aviso + `<div id="productos-factura-excluida">${tablaProductos()}</div>` });
     $("aviso-contenido").querySelectorAll("[data-producto-excluido]").forEach(input => input.addEventListener("change", () => {
       seleccionarExcluido(Number(input.dataset.productoExcluido), input.checked);
       actualizarSeleccion();
     }));
+    if (consultar) {
+      const estado = $("estado-cliente-excluido");
+      const contenedor = $("productos-factura-excluida");
+      try {
+        const datos = await nubeAlmacen.consultarClienteExcluido(fecha, tipo, factura);
+        if (contenedor.isConnected && $("aviso-modal").open) {
+          if (datos?.rif || datos?.cliente) contenedor.innerHTML = tablaProductos(datos);
+          estado.remove();
+        }
+      } catch {
+        estado.textContent = "No se pudieron consultar los datos del cliente. Vuelve a abrir el registro para reintentar.";
+      }
+    }
   }));
   boton?.addEventListener("click", restaurarRegistros);
   actualizarSeleccion();
