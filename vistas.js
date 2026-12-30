@@ -9,7 +9,8 @@ const columnasProducto = [
   ...columnasPicking.slice(0, 2), ["cantidad", "Cantidad (venta neta)"], columnasPicking[5], columnasPicking[2],
   columnasPicking[4], columnasPicking[3], ["encargado", "Encargado"]
 ];
-const columnasFactura = [["origen", "Origen"], ["documento", "Número de documento"], ["rif", "RIF"], ["cliente", "Nombre del cliente"]];
+const columnasClienteFactura = [["rif", "RIF"], ["cliente", "Nombre del cliente"]];
+const columnasFactura = [["origen", "Origen"], ["documento", "Número de documento"], ...columnasClienteFactura];
 const columnasRegistro = [...columnasPicking.slice(0, 2), ["linea", "Línea"], ["sublinea", "Sublínea"],
   ["unidad", "Tipo de unidad"], ["empaque", "Tipo de empaque"], ["cantidad", "Cantidad"]];
 const columnasCombo = [["combo", "Combo"], ["descripcion", "Tipo de combo"], ["unidades", "Cantidad"]];
@@ -426,7 +427,16 @@ function renderExclusiones(el) {
   el.querySelectorAll("[data-ver-excluida]").forEach(abrir => abrir.addEventListener("click", () => {
     const factura = filas[Number(abrir.dataset.verExcluida)];
     const productos = conTipoCorte(factura.productos);
+    if (!nubeAlmacen.consulta) {
+      const rif = productos.find(item => limpio(item.rif))?.rif;
+      const cliente = productos.find(item => limpio(item.cliente))?.cliente;
+      for (const item of productos) {
+        item.rif = limpio(item.rif) || rif || "—";
+        item.cliente = limpio(item.cliente) || cliente || "—";
+      }
+    }
     const columnas = conColumnaCorte([
+      ...(nubeAlmacen.consulta ? [] : columnasClienteFactura),
       ...(editable ? [["seleccion", "Seleccionar", item => casilla("data-producto-excluido=" + item.indice,
         "Seleccionar producto " + (item.codigo || item.descripcion || item.indice),
         registrosSeleccionados.has(item.indice), esReintegrable(item))]] : []),
